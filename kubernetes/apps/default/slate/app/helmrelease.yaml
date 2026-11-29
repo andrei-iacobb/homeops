@@ -22,7 +22,7 @@ spec:
           app:
             image:
               repository: git.iacob.co.uk/andrei/slate
-              tag: 32fd24e3c52baf1a45d2313d0b598190b2aafef9@sha256:8de382539df6cccd8e404e5d4fb1fec6689fcb692be3c5ee045ea1636dd6dfc9
+              tag: 4da86b58ae32912e09817301a147a43e0d41bb2d@sha256:cc5b64c224166ab54ea7c836a4472f078fc0955819533e8a6d245896205fcdff
             env:
               TZ: Europe/London
               NODE_ENV: production
@@ -35,6 +35,14 @@ spec:
                   secretKeyRef:
                     name: slate-planning-secret
                     key: api-key
+              IMAGE_API_URL: https://openrouter.ai/api/v1
+              IMAGE_MODEL: google/gemini-nano-banana-2.1
+              IMAGE_API_KEY:
+                valueFrom:
+                  secretKeyRef:
+                    name: slate-planning-secret
+                    key: image-api-key
+              NODE_OPTIONS: --max-old-space-size=512
             probes:
               liveness: &probes
                 enabled: true
@@ -59,10 +67,10 @@ spec:
             resources:
               requests:
                 cpu: 25m
-                memory: 128Mi
+                memory: 512Mi
               limits:
                 cpu: 1000m
-                memory: 512Mi
+                memory: 1Gi
 
     defaultPodOptions:
       imagePullSecrets:
