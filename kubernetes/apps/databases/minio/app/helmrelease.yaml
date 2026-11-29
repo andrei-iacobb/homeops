@@ -18,7 +18,7 @@ spec:
               # MinIO is archived; this is a patched build (andrei/patched-images) of
               # pgsty/silo, the maintained fork. Same data format, env, flags and ports.
               repository: ghcr.io/andrei-iacobb/patched/minio
-              tag: RELEASE.2026-11-12T00-00-00Z-p20261128@sha256:8faff7fbdc5a27eea3decf35f1088557ce613f4613b9c69bd2f148955ffeaaf2
+              tag: RELEASE.2026-11-12T00-00-00Z-p20261128.2@sha256:e7fa520a86452eb3493f12088fd669981e3666d2e37ceffb636e25bf13a63c35
             args:
               - server
               - /data
