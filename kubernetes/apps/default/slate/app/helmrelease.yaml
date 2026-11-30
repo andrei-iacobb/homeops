@@ -22,7 +22,7 @@ spec:
           app:
             image:
               repository: git.iacob.co.uk/andrei/slate
-              tag: 4da86b58ae32912e09817301a147a43e0d41bb2d@sha256:cc5b64c224166ab54ea7c836a4472f078fc0955819533e8a6d245896205fcdff
+              tag: f9fd7801983fba333c3f2fe8bcc7d85e25d58329@sha256:7114c6eeaa9e9b79da6ad78dae0a10b31f3803cf69ddaeac003faf251dc5b066
             env:
               TZ: Europe/London
               NODE_ENV: production
@@ -108,6 +108,16 @@ spec:
             backendRefs:
               - identifier: app
                 port: 3001
+          - matches:
+              - path:
+                  type: Exact
+                  value: /api/image
+            timeouts:
+              request: 150s
+              backendRequest: 140s
+            backendRefs:
+              - identifier: app
+                port: *port
           - matches:
               - path:
                   type: Exact
