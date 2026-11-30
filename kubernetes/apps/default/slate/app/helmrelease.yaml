@@ -22,7 +22,7 @@ spec:
           app:
             image:
               repository: git.iacob.co.uk/andrei/slate
-              tag: 13c78f9abe5f0801bf349cdb4cc41d94fbcfdf6c@sha256:72d80386bc05d8b03a125f20c6b63a6406fe981d732c9da4149a6f9b9f173c63
+              tag: 8e52cbdd1c592cfbe893b8836f5aa632a9f063db@sha256:59d069e63257f96f5da23af56c301ee8cf79d7aba8a2c6e4db169c9422f0f936
             env:
               TZ: Europe/London
               NODE_ENV: production
