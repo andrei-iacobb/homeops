@@ -22,7 +22,7 @@ spec:
           app:
             image:
               repository: git.iacob.co.uk/andrei/slate
-              tag: f9fd7801983fba333c3f2fe8bcc7d85e25d58329@sha256:7114c6eeaa9e9b79da6ad78dae0a10b31f3803cf69ddaeac003faf251dc5b066
+              tag: d2f1cac0564714877942754817a7e267deb13dfc@sha256:e8e061acf7973d18b2f1306951f673a07098781cf316c8b0c4d49c9e865ea94e
             env:
               TZ: Europe/London
               NODE_ENV: production
@@ -35,13 +35,10 @@ spec:
                   secretKeyRef:
                     name: slate-planning-secret
                     key: api-key
-              IMAGE_API_URL: https://openrouter.ai/api/v1
-              IMAGE_MODEL: google/gemini-nano-banana-2.1
-              IMAGE_API_KEY:
-                valueFrom:
-                  secretKeyRef:
-                    name: slate-planning-secret
-                    key: image-api-key
+              # Light-table images go through CLIProxyAPI and reuse PLANNING_API_KEY.
+              IMAGE_API_KIND: openai-images
+              IMAGE_API_URL: http://cliproxy.code.svc.cluster.local:8317/v1
+              IMAGE_MODEL: gpt-image-2.6
               NODE_OPTIONS: --max-old-space-size=512
             probes:
               liveness: &probes
