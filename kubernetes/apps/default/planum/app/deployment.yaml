@@ -37,7 +37,7 @@ spec:
         - name: git-iacob-pull-secret
       containers:
         - name: planum
-          image: git.iacob.co.uk/andrei/planum:oauth-timetree-20261130-c7e323d@sha256:aa156e87a875645b4e4c13adac4751f98d22b7a61cfcf89da8f6f40c28e66018
+          image: git.iacob.co.uk/andrei/planum:oauth-timetree-20261130-116b032@sha256:6b24125c737ebc27dc7b49e6d1398cd4869b8c58877048a7590451dbb9543c1b
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
