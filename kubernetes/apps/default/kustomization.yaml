@@ -18,6 +18,7 @@ resources:
   - ./immich/ks.yaml
   - ./website/ks.yaml
   - ./neatplan/ks.yaml
+  - ./planum/ks.yaml
   - ./shlink/ks.yaml
   - ./holden-systems/ks.yaml
   - ./burthorpe-pooch-parlour/ks.yaml
