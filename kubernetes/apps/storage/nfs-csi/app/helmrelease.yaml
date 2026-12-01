@@ -18,7 +18,7 @@ spec:
     # Recreate needs no election.
     image:
       repository: ghcr.io/andrei-iacobb/patched/nfs-subdir-external-provisioner
-      tag: v4.0.2-p20261128@sha256:7c63c0948eff6fc33a5df791e95a009a22053b91f451856e1d30d2ff521c984c
+      tag: v4.0.2-p20261201@sha256:d07cd0e26282c210fa400a6d387a31ca860105f434c16d0853047657a12b6241
     leaderElection:
       enabled: false
     strategyType: Recreate
