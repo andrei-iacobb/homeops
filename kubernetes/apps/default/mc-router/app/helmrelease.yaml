@@ -24,7 +24,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/mc-router
-              tag: 1.57.1-p20261128@sha256:32260b82485de2da4eeee0d8d112b6a0c0630eabf31c5b082d0505084e74261f
+              tag: 1.57.1-p20261201@sha256:1427adcd7da986b5914d758e752a15317c7c6915d650b7cc4ca9690deca8cc57
             args:
               - -in-kube-cluster
               - -kube-namespace=default
