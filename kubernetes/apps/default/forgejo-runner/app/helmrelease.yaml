@@ -61,7 +61,7 @@ spec:
               # Talos node four times on 2026-09-18, each within seconds of a CI job
               # creating docker0 veths (kernel log went silent, no panic captured).
               # Do not bump until tested on a non-production node.
-              tag: 27-dind-p20261128@sha256:5c4f7afa32883685080778c9da81a78c46235ab511b20befbf30915a48c26d66
+              tag: 27-dind-p20261201@sha256:fdac7c5d1a6fc3be1644a654813fe7dccc1218b4f4f53fb3b43057272056170b
             args:
               - dockerd
               - --host=unix:///shared-run/docker.sock
