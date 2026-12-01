@@ -13,7 +13,7 @@ spec:
     # Patched rebuild (andrei/patched-images) on distroless static-debian13.
     image:
       repository: ghcr.io/andrei-iacobb/patched/coredns
-      tag: 1.14.7-p20261128.2@sha256:0ce5da898401308c9138dd6baef9daa694943b774ae767ef6fd1f6845966e7a7
+      tag: 1.14.7-p20261201@sha256:ffe33a00b7a3b6ed938789a6eb55c66dfa6213f5c0634997d64806e68074867a
     k8sAppLabelOverride: kube-dns
     serviceAccount:
       create: true
