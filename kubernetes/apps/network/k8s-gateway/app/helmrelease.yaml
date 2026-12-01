@@ -16,7 +16,7 @@ spec:
       # Patched rebuild (andrei/patched-images) of 1.8.2.
       registry: ghcr.io
       repository: andrei-iacobb/patched/k8s-gateway
-      tag: 1.8.2-p20261128@sha256:bfd2d979447e25af7f2a8eec345b992cd307efa5d529961da357c9458546e534
+      tag: 1.8.2-p20261201@sha256:8c31c5f242e455d6b922837ded09f8f8d758f128e368f00d8d0e8987de83007d
     domain: "iacob.uk"
     ttl: 1
     service:
