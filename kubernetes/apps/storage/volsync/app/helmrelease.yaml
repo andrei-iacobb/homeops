@@ -24,7 +24,7 @@ spec:
     # Patched rebuild (andrei/patched-images) for the operator and every mover.
     image: &volsync
       repository: ghcr.io/andrei-iacobb/patched/volsync
-      tag: 0.17.0-p20261128@sha256:ebc36b052e6f7ad5c6a6c606d3dd2f5e5aa736a06f59f5bdc461b37398e73aa4
+      tag: 0.17.0-p20261201@sha256:a3c206884bc138331c6e3f9e80b42ebed97da96222a743dcaa0ef2314b51c37e
     rclone: *volsync
     restic: *volsync
     rsync: *volsync
