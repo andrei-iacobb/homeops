@@ -32,6 +32,15 @@ spec:
         - 192.168.1.0/24
         - 192.168.2.0/24
         - 192.168.20.0/24
+    # OCI A1 Plex relay over the UniFi "VPS Edge" WireGuard server (DMZ zone).
+    # The LB keeps the source IP (externalTrafficPolicy Local), so the relay's
+    # tunnel address must be allowed, and only to Plex.
+    - fromCIDR:
+        - 192.168.44.2/32
+      toPorts:
+        - ports:
+            - port: "32400"
+              protocol: TCP
     # Kubelet health probes
     - fromEntities:
         - host
