@@ -353,7 +353,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "max(wireguard_peer_up{interface=\"oci\"})",
+              "expr": "max(wireguard_peer_up{interface=\"edge\"})",
               "refId": "A",
               "legendFormat": "tunnel",
               "instant": true,
@@ -424,7 +424,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "time() - max(wireguard_peer_latest_handshake_seconds{interface=\"oci\"})",
+              "expr": "time() - max(wireguard_peer_latest_handshake_seconds{interface=\"edge\"})",
               "refId": "A",
               "instant": true,
               "range": false
@@ -2000,7 +2000,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "rate(wireguard_peer_received_bytes_total{interface=\"oci\"}[$__rate_interval])",
+              "expr": "rate(wireguard_peer_received_bytes_total{interface=\"edge\"}[$__rate_interval])",
               "refId": "A",
               "legendFormat": "received",
               "range": true
@@ -2010,13 +2010,13 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "rate(wireguard_peer_sent_bytes_total{interface=\"oci\"}[$__rate_interval])",
+              "expr": "rate(wireguard_peer_sent_bytes_total{interface=\"edge\"}[$__rate_interval])",
               "refId": "B",
               "legendFormat": "sent",
               "range": true
             }
           ],
-          "description": "DL360 wg-quick@oci to the OCI micro VM (Plex relay, ~50 Mbps cap).",
+          "description": "OCI A1 relay (Plex + headscale) to the UniFi VPS Edge WireGuard server; exporter runs on the A1.",
           "id": 29,
           "gridPos": {
             "x": 0,
@@ -2095,7 +2095,7 @@ data:
                 "type": "prometheus",
                 "uid": "prometheus"
               },
-              "expr": "time() - wireguard_peer_latest_handshake_seconds{interface=\"oci\"}",
+              "expr": "time() - wireguard_peer_latest_handshake_seconds{interface=\"edge\"}",
               "refId": "A",
               "legendFormat": "handshake age",
               "range": true

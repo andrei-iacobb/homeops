@@ -5,10 +5,13 @@ Serves /metrics on :9586. Runs `wg show all dump` and emits per-peer transfer
 and handshake metrics. It NEVER modifies WireGuard state - it only reads it, so
 it cannot affect the tunnel or connectivity in any way.
 
-Deployed on the DL360 Proxmox host (192.168.1.100) via systemd (wg-exporter.service)
-because `wg show` must run on the host that holds the interface. Scraped by the
-in-cluster Prometheus via a headless Service + Endpoints + ServiceMonitor.
+Deployed on the OCI A1 relay via systemd (wg-exporter.service) because `wg show`
+must run on the host that holds the interface. It binds only to the A1's tunnel
+address (WG_EXPORTER_BIND=192.168.44.2) and is scraped by the in-cluster Prometheus
+through the UniFi "VPS Edge" WireGuard server via a headless Service + Endpoints +
+ServiceMonitor.
 """
+import os
 import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -75,4 +78,4 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    HTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    HTTPServer((os.environ.get("WG_EXPORTER_BIND", "0.0.0.0"), PORT), Handler).serve_forever()

@@ -1,10 +1,12 @@
 [Unit]
-Description=WireGuard Prometheus exporter (read-only, serves :9586)
-After=network-online.target wg-quick@oci.service
+Description=WireGuard Prometheus exporter (read-only, serves 192.168.44.2:9586)
+After=network-online.target wg-quick@edge.service
+Requires=wg-quick@edge.service
 Wants=network-online.target
 
 [Service]
 Type=simple
+Environment=WG_EXPORTER_BIND=192.168.44.2
 ExecStart=/usr/bin/python3 /usr/local/bin/wg-exporter.py
 Restart=on-failure
 RestartSec=5
