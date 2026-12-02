@@ -20,6 +20,7 @@ resources:
   - ./neatplan/ks.yaml
   - ./planum/ks.yaml
   - ./shlink/ks.yaml
+  - ./seedyn/ks.yaml
   - ./holden-systems/ks.yaml
   - ./burthorpe-pooch-parlour/ks.yaml
   - ./solis-charge/ks.yaml
