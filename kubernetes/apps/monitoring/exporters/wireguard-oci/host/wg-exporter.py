@@ -7,8 +7,9 @@ it cannot affect the tunnel or connectivity in any way.
 
 Deployed on the OCI A1 relay via systemd (wg-exporter.service) because `wg show`
 must run on the host that holds the interface. It binds only to the A1's tunnel
-address (WG_EXPORTER_BIND=192.168.44.2) and is scraped by the in-cluster Prometheus
-through the UniFi "VPS Edge" WireGuard server via a headless Service + Endpoints +
+address (WG_EXPORTER_BIND=192.168.46.2) and is scraped by the in-cluster Prometheus
+through the UniFi "VPS Edge" WireGuard tunnel (gateway is the client)
+via a headless Service + Endpoints +
 ServiceMonitor.
 """
 import os

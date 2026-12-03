@@ -1,6 +1,6 @@
 ---
 # Manual endpoint for the WireGuard exporter (read-only) on the OCI A1 relay, reached
-# at its tunnel address through the UniFi "VPS Edge" WireGuard server.
+# at its tunnel address through the UniFi "VPS Edge" WireGuard tunnel (the gateway dials out as a client).
 # Must share the Service name (wireguard-oci-exporter) for the ServiceMonitor to scrape it.
 apiVersion: v1
 kind: Endpoints
@@ -10,7 +10,7 @@ metadata:
     app: wireguard-oci-exporter
 subsets:
   - addresses:
-      - ip: 192.168.44.2
+      - ip: 192.168.46.2
     ports:
       - name: metrics
         port: 9586

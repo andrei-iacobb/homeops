@@ -34,13 +34,11 @@ spec:
         - 192.168.20.0/24
     # OCI A1 Plex relay over the UniFi "VPS Edge" WireGuard tunnel. The gateway
     # dials out to the A1 (no inbound port, no home IP published), so the A1's
-    # tunnel address is 192.168.46.2. 192.168.44.2 is the retired inbound server
-    # path, kept only until the cut-over is verified.
+    # tunnel address is 192.168.46.2.
     # The LB keeps the source IP (externalTrafficPolicy Local), so the relay's
     # tunnel address must be allowed, and only to Plex.
     - fromCIDR:
         - 192.168.46.2/32
-        - 192.168.44.2/32
       toPorts:
         - ports:
             - port: "32400"
