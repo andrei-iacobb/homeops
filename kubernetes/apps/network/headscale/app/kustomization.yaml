@@ -6,5 +6,6 @@ resources:
   - ./ocirepository.yaml
   - ./configmap.yaml
   - ./backendtrafficpolicy.yaml
+  - ./service-edge.yaml
 components:
   - ../../../../components/volsync

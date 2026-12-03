@@ -1,0 +1,22 @@
+---
+# Direct LAN entry for the OCI A1 relay (headscale.iacob.co.uk -> Caddy -> UniFi
+# "VPS Edge" tunnel -> here). It exists so the tunnel's firewall allow can be one
+# ip:port that only reaches headscale, instead of envoy-internal (which fronts every
+# internal app by Host header). Only the API port; metrics (9090) stay ClusterIP.
+apiVersion: v1
+kind: Service
+metadata:
+  name: headscale-edge
+  annotations:
+    lbipam.cilium.io/ips: "192.168.1.5"
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: headscale
+    app.kubernetes.io/instance: headscale
+  ports:
+    - name: http
+      protocol: TCP
+      port: 8080
+      targetPort: 8080
