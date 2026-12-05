@@ -28,7 +28,7 @@ spec:
       value: http
   nodejs:
     # Patched rebuild (andrei/patched-images) instead of the operator default.
-    image: ghcr.io/andrei-iacobb/patched/otel-autoinstrumentation-nodejs:0.83.1-p20261201@sha256:92f60e8f22783557e228d9b1290d3d2c491762eebba73007e8122b5fa1a35c62
+    image: ghcr.io/andrei-iacobb/patched/otel-autoinstrumentation-nodejs:0.83.1-p20261204@sha256:eaefe20a9bf68d4e67a989cf6f369a856b668c87e948d9702655582d8c6a8cb2
     env:
       - name: OTEL_EXPORTER_OTLP_PROTOCOL
         value: http/protobuf
