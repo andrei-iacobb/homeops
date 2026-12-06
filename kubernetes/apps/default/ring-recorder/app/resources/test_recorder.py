@@ -1019,7 +1019,7 @@ class MQTTProtocolTests(unittest.TestCase):
             ("5c0011aabbcc", "snapshot_attributes"),
         )
         self.assertIsNone(recorder.parse_ring_topic("ring/44/camera/477825080/ding/state"))
-        self.assertIsNone(recorder.parse_ring_topic("ring/44/camera/5c0011aabbcc/motion/state"))
+        self.assertIsNone(recorder.parse_ring_topic("ring/44/camera/5c0011aabbcc/battery/state"))
 
     def test_ding_deduplication_window(self):
         dedupe = recorder.DingDeduplicator(30)
@@ -1063,7 +1063,7 @@ class DoorbellFastPathTests(Fixture):
                 self.rec, "_capture_live_frame", return_value=b"\xff\xd8live") as capture, patch.object(
                 self.rec.gemini, "quick_look", **quick_patch) as look:
             self.rec.doorbell_fast_path(
-                self.device, f"live-123-{self.epoch}", self.epoch, received
+                self.device, f"live-ding-123-{self.epoch}", self.epoch, received
             )
         return sent, capture, look
 
@@ -1072,7 +1072,7 @@ class DoorbellFastPathTests(Fixture):
         capture.assert_not_called()
         look.assert_called_once()
         self.assertEqual([payload["stage"] for payload in sent], ["ring", "live"])
-        self.assertEqual(sent[0]["event_id"], f"live-123-{self.epoch}")
+        self.assertEqual(sent[0]["event_id"], f"live-ding-123-{self.epoch}")
         self.assertEqual(sent[0]["tag"], "ring-front-door")
         self.assertEqual((sent[0]["label"], sent[0]["message"], sent[0]["image"]), ("", "", None))
         self.assertEqual((sent[1]["label"], sent[1]["message"]),
@@ -1087,13 +1087,66 @@ class DoorbellFastPathTests(Fixture):
         self.assertIs(thread.call_args.kwargs["args"][0], self.device)
         recorder.FAST_PATH_SLOT.release()  # the patched thread never ran to release it
 
+    def test_snapshot_of_the_other_kind_is_not_used(self):
+        start = recorder.time.monotonic()
+        self.rec._record_snapshot_attributes("5c0011aabbcc", json.dumps({"type": "motion"}).encode())
+        self.rec._record_snapshot_image("5c0011aabbcc", b"\xff\xd8motion", recorder.time.monotonic())
+        self.assertIsNone(self.rec._wait_for_snapshot("5c0011aabbcc", start - 1, 0.01, "ding"))
+        self.assertEqual(
+            self.rec._wait_for_snapshot("5c0011aabbcc", start - 1, 0.01, "motion"), b"\xff\xd8motion"
+        )
+
+    def test_typed_snapshot_is_not_relabelled(self):
+        start = recorder.time.monotonic()
+        self.rec._record_snapshot_attributes("5c0011aabbcc", json.dumps({"type": "motion"}).encode())
+        self.rec._record_snapshot_image("5c0011aabbcc", b"\xff\xd8motion", recorder.time.monotonic())
+        self.rec._record_snapshot_attributes("5c0011aabbcc", json.dumps({"type": "ding"}).encode())
+        self.assertIsNone(self.rec._wait_for_snapshot("5c0011aabbcc", start - 1, 0.01, "ding"))
+
+    def test_motion_is_notable_only_when_gemini_says_so(self):
+        sent = self.run_motion({"label": "Person", "headline": "Neighbour", "people": ["man"], "notable": False})
+        self.assertFalse(sent[0]["notable"])
+
+    def test_motion_topic_is_parsed(self):
+        self.assertEqual(
+            recorder.parse_ring_topic("ring/44/camera/5c0011aabbcc/motion/state"),
+            ("5c0011aabbcc", "motion"),
+        )
+
+    def test_press_after_motion_is_not_deduplicated(self):
+        with patch.object(recorder.threading, "Thread") as thread:
+            self.rec.handle_mqtt_message("ring/44/camera/5c0011aabbcc/motion/state", b"ON", False)
+            self.rec.handle_mqtt_message("ring/44/camera/5c0011aabbcc/ding/state", b"ON", False)
+        self.assertEqual([c.kwargs["args"][4] for c in thread.call_args_list], ["motion", "ding"])
+        recorder.FAST_PATH_SLOT.release()
+        recorder.FAST_PATH_SLOT.release()
+
+    def run_motion(self, quick):
+        sent = []
+        with patch.object(self.rec, "_post_webhook", side_effect=lambda payload: sent.append(payload) or True), \
+                patch.object(self.rec, "_wait_for_snapshot", return_value=b"\xff\xd8x"), \
+                patch.object(self.rec.gemini, "quick_look", return_value=quick):
+            self.rec.doorbell_fast_path(
+                self.device, "live-motion-123-1", self.epoch, recorder.time.monotonic(), "motion"
+            )
+        return sent
+
+    def test_motion_with_a_person_is_described_without_ring_stage(self):
+        sent = self.run_motion({"label": "Person", "headline": "Man in a red jacket", "people": ["man"]})
+        self.assertEqual([(p["stage"], p["kind"]) for p in sent], [("live", "motion")])
+
+    def test_motion_with_nobody_is_silent(self):
+        self.assertEqual(self.run_motion({"label": "Cat", "headline": "A cat", "people": [], "notable": False}), [])
+
     def test_busy_fast_path_skips_press(self):
+        self.assertTrue(recorder.FAST_PATH_SLOT.acquire(blocking=False))
         self.assertTrue(recorder.FAST_PATH_SLOT.acquire(blocking=False))
         try:
             with patch.object(recorder.threading, "Thread") as thread:
                 self.rec.handle_mqtt_message("ring/44/camera/5c0011aabbcc/ding/state", b"ON", False)
             thread.assert_not_called()
         finally:
+            recorder.FAST_PATH_SLOT.release()
             recorder.FAST_PATH_SLOT.release()
 
     def test_late_description_is_not_sent(self):

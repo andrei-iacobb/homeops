@@ -89,12 +89,14 @@ LIVE_FRAME_TIMEOUT = 10
 DOORBELL_DEDUPE_SECONDS = 30.0
 # A fast description older than this is useless (the clip analysis has caught up), so drop it.
 DOORBELL_LIVE_MAX_AGE = 30.0
-FAST_PATH_SLOT = threading.BoundedSemaphore(1)
+# Two, so a press straight after the motion of someone walking up is still described.
+FAST_PATH_SLOT = threading.BoundedSemaphore(2)
 MAX_MQTT_PACKET_BYTES = 16 * 1024 * 1024
 MAX_SNAPSHOT_BYTES = 12 * 1024 * 1024
 MQTT_KEEPALIVE_SECONDS = 30
 RING_MQTT_TOPICS = (
     "ring/+/camera/+/ding/state",
+    "ring/+/camera/+/motion/state",
     "ring/+/camera/+/snapshot/#",
 )
 RING_LIVE_HOST = "ring-mqtt.media.svc.cluster.local"
@@ -175,6 +177,8 @@ def parse_ring_topic(topic: str) -> tuple[str, str] | None:
         return None
     if parts[4:] == ["ding", "state"]:
         return device_id, "ding"
+    if parts[4:] == ["motion", "state"]:
+        return device_id, "motion"
     if parts[4:] == ["snapshot", "image"]:
         return device_id, "snapshot_image"
     if parts[4:] == ["snapshot", "attributes"]:
@@ -1968,7 +1972,8 @@ class Recorder:
         with self._snapshot_condition:
             self._snapshot_attributes[device_id] = (received, snapshot_type)
             candidates = self._snapshots.get(device_id, [])
-            if candidates and 0 <= received - candidates[-1][0] <= 1.0:
+            if candidates and candidates[-1][2] is None and 0 <= received - candidates[-1][0] <= 1.0:
+                # Attributes may trail their image; never relabel an image already typed.
                 at, image, _ = candidates[-1]
                 candidates[-1] = (at, image, snapshot_type)
             self._snapshot_condition.notify_all()
@@ -1988,7 +1993,9 @@ class Recorder:
             del candidates[:-4]
             self._snapshot_condition.notify_all()
 
-    def _wait_for_snapshot(self, device_id: str, after: float, timeout: float) -> bytes | None:
+    def _wait_for_snapshot(
+        self, device_id: str, after: float, timeout: float, kind: str = "ding"
+    ) -> bytes | None:
         deadline = time.monotonic() + timeout
         with self._snapshot_condition:
             while True:
@@ -1996,12 +2003,18 @@ class Recorder:
                     candidate for candidate in self._snapshots.get(device_id, [])
                     if candidate[0] > after
                 ]
-                ding = next((image for _, image, kind in reversed(candidates) if kind == "ding"), None)
-                if ding is not None:
-                    return ding
+                match = next(
+                    (image for _, image, snapshot_type in reversed(candidates) if snapshot_type == kind),
+                    None,
+                )
+                if match is not None:
+                    return match
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    return candidates[-1][1] if candidates else None
+                    # An untyped snapshot is still this moment; one typed as the other kind is
+                    # not (a ding and a motion can overlap), so RTSP is the better fallback.
+                    untyped = [image for _, image, snapshot_type in candidates if snapshot_type is None]
+                    return untyped[-1] if untyped else None
                 self._snapshot_condition.wait(remaining)
 
     def handle_mqtt_message(self, topic: str, payload: bytes, retained: bool) -> None:
@@ -2022,18 +2035,20 @@ class Recorder:
             return
         if payload.strip().upper() != b"ON":
             return
+        kind = message_type  # "ding" or "motion"
         received = time.monotonic()
-        if not self._ding_deduplicator.accept(device_id, received):
+        # Separate windows: a press soon after the motion of someone walking up still counts.
+        if not self._ding_deduplicator.accept(f"{device_id}:{kind}", received):
             return
         if not FAST_PATH_SLOT.acquire(blocking=False):
-            LOG.warning("Doorbell fast path still busy; leaving this press to the clip analysis")
+            LOG.warning("Doorbell fast path still busy; leaving this %s to the clip analysis", kind)
             return
         epoch = int(time.time())
-        event_id = f"live-{device['id']}-{epoch}"
+        event_id = f"live-{kind}-{device['id']}-{epoch}"
         try:
             threading.Thread(
                 target=self._fast_path_slot,
-                args=(device, event_id, epoch, received),
+                args=(device, event_id, epoch, received, kind),
                 name=f"doorbell-{device_id}",
                 daemon=True,
             ).start()
@@ -2049,6 +2064,8 @@ class Recorder:
         stage: str,
         label: str,
         message: str,
+        kind: str = "ding",
+        notable: bool = True,
     ) -> dict[str, Any]:
         created = datetime.fromtimestamp(epoch, timezone.utc)
         return {
@@ -2057,11 +2074,11 @@ class Recorder:
             "stage": stage,
             "camera": device["name"],
             "camera_slug": device["slug"],
-            "kind": "ding",
+            "kind": kind,
             "time": created.astimezone(self.config.time_zone).strftime("%H:%M"),
             "label": label,
             "message": message,
-            "notable": True,
+            "notable": notable,
             "image": None,
         }
 
@@ -2135,15 +2152,19 @@ class Recorder:
         event_id: str,
         epoch: int,
         received: float,
+        kind: str = "ding",
     ) -> None:
         started = received
-        webhook_started = time.monotonic()
-        self._post_webhook(self._fast_payload(device, event_id, epoch, "ring", "", ""))
-        ring_webhook = time.monotonic() - webhook_started
+        ring_webhook = 0.0
+        if kind == "ding":
+            # A press is announced before anyone has looked; motion waits for the description.
+            webhook_started = time.monotonic()
+            self._post_webhook(self._fast_payload(device, event_id, epoch, "ring", "", ""))
+            ring_webhook = time.monotonic() - webhook_started
         image_source = "snapshot"
         try:
             frame = self._wait_for_snapshot(
-                str(device["hardware_id"]), received, self.config.fast_snapshot_wait
+                str(device["hardware_id"]), received, self.config.fast_snapshot_wait, kind
             )
             if frame is None:
                 image_source = "rtsp"
@@ -2164,8 +2185,8 @@ class Recorder:
             "local_time": created.astimezone(self.config.time_zone).isoformat(),
             "device": device["slug"],
             "device_name": device["name"],
-            "kind": "ding",
-            "detection": "doorbell press",
+            "kind": kind,
+            "detection": "doorbell press" if kind == "ding" else "motion",
         }
         try:
             quick = self.gemini.quick_look([frame], event)
@@ -2180,6 +2201,14 @@ class Recorder:
             )
             return
         gemini = time.monotonic() - gemini_started
+        people = quick.get("people") if isinstance(quick.get("people"), list) else []
+        if kind == "motion" and not (people or quick.get("notable") is True):
+            # Same rule as the clip alerts: motion is only worth a word with someone in it.
+            self._log_fast_timing(
+                device, event_id, epoch, started, ring_webhook, image_source, image_done, gemini,
+                None, "nobody",
+            )
+            return
         if time.monotonic() - received > DOORBELL_LIVE_MAX_AGE:
             self._log_fast_timing(
                 device, event_id, epoch, started, ring_webhook, image_source, image_done, gemini,
@@ -2195,6 +2224,8 @@ class Recorder:
                 "live",
                 str(quick.get("label") or ""),
                 str(quick.get("headline") or ""),
+                kind,
+                kind == "ding" or quick.get("notable") is True,
             )
         )
         live_webhook = time.monotonic() - live_started
