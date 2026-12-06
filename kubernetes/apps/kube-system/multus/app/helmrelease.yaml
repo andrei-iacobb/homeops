@@ -12,7 +12,7 @@ spec:
     # Patched rebuilds (andrei/patched-images).
     image:
       repository: ghcr.io/andrei-iacobb/patched/multus-cni
-      tag: v4.3.2-p20261128@sha256:38093c18d5eb97beef88e95e01136c636c73ad5194a11fe653a2a4c055c93727
+      tag: v4.3.2-p20261205@sha256:6429755adb946fa09fbb34a121a82f2a91c816a4b3e8c0ba57cf62ca72fe5dfe
     cniPlugins:
       image:
         repository: ghcr.io/andrei-iacobb/patched/cni-plugins
