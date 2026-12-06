@@ -77,6 +77,8 @@ spec:
               value: "hass.${SECRET_DOMAIN}"
             - name: HA_URL
               value: "http://homeassistant.external-services.svc.cluster.local:8123"
+            - name: MQTT_URL
+              value: "mqtt://mosquitto.databases.svc.cluster.local:1883"
             - name: STORAGE_DIR
               value: "/data"
             - name: DATABASE_PATH

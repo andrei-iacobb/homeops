@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import recorder
 
@@ -972,6 +972,159 @@ class DirectionTests(Fixture):
         self.config.door_sides = {}
         tracked, _, _ = self.analyse([], "Passer-by")
         tracked.assert_not_called()
+
+
+class MQTTProtocolTests(unittest.TestCase):
+    def publish(self, topic, payload, retain=False, qos=0):
+        body = len(topic.encode()).to_bytes(2, "big") + topic.encode() + payload
+        header = 0x30 | (qos << 1) | int(retain)
+        return recorder.mqtt_packet(header, body)
+
+    def test_remaining_length_boundaries(self):
+        expected = {
+            127: b"\x7f",
+            128: b"\x80\x01",
+            16_383: b"\xff\x7f",
+            16_384: b"\x80\x80\x01",
+        }
+        for value, encoded in expected.items():
+            with self.subTest(value=value):
+                self.assertEqual(recorder.mqtt_encode_remaining_length(value), encoded)
+                self.assertEqual(recorder.mqtt_decode_remaining_length(encoded), (value, len(encoded)))
+
+    def test_publish_parsing_qos_zero_with_and_without_retain(self):
+        topic = "ring/1/camera/5c0011aabbcc/ding/state"
+        self.assertEqual(
+            recorder.mqtt_parse_publish(self.publish(topic, b"ON")),
+            (topic, b"ON", False),
+        )
+        self.assertEqual(
+            recorder.mqtt_parse_publish(self.publish(topic, b"OFF", retain=True)),
+            (topic, b"OFF", True),
+        )
+        with self.assertRaises(ValueError):
+            recorder.mqtt_parse_publish(self.publish(topic, b"ON", qos=1))
+
+    def test_ring_topic_parsing(self):
+        self.assertEqual(
+            recorder.parse_ring_topic("ring/44/camera/5C0011AABBCC/ding/state"),
+            ("5c0011aabbcc", "ding"),
+        )
+        self.assertEqual(
+            recorder.parse_ring_topic("ring/44/camera/5c0011aabbcc/snapshot/image"),
+            ("5c0011aabbcc", "snapshot_image"),
+        )
+        self.assertEqual(
+            recorder.parse_ring_topic("ring/44/camera/5c0011aabbcc/snapshot/attributes"),
+            ("5c0011aabbcc", "snapshot_attributes"),
+        )
+        self.assertIsNone(recorder.parse_ring_topic("ring/44/camera/477825080/ding/state"))
+        self.assertIsNone(recorder.parse_ring_topic("ring/44/camera/5c0011aabbcc/motion/state"))
+
+    def test_ding_deduplication_window(self):
+        dedupe = recorder.DingDeduplicator(30)
+        self.assertTrue(dedupe.accept("123", 100.0))
+        self.assertFalse(dedupe.accept("123", 129.999))
+        self.assertTrue(dedupe.accept("123", 130.0))
+        self.assertTrue(dedupe.accept("456", 101.0))
+
+
+class DoorbellFastPathTests(Fixture):
+    def setUp(self):
+        Fixture.setUp(self)
+        self.config.gemini_api_key = "key"
+        self.config.ha_webhook_url = "http://ha.invalid/api/webhook/x"
+        self.config.alert_devices = {"front-door"}
+        self.config.fast_snapshot_wait = 0.01
+        self.rec = self.make_recorder()
+        self.device = {
+            "id": "123",
+            "name": "Front Door",
+            "slug": "front-door",
+            "kind": "doorbell",
+            "hardware_id": "5c0011aabbcc",
+        }
+        self.rec.store.upsert_device(self.device)
+        self.rec._devices = [self.device]
+        self.epoch = 1_800_000_000
+
+    def run_fast_path(self, quick=None, quick_error=None, snapshot=True):
+        sent = []
+        received = recorder.time.monotonic()
+        if snapshot:
+            self.rec._record_snapshot_attributes(
+                "5c0011aabbcc", json.dumps({"timestamp": self.epoch, "type": "ding"}).encode()
+            )
+            self.rec._record_snapshot_image("5c0011aabbcc", b"\xff\xd8snapshot", recorder.time.monotonic())
+        quick = quick or {"label": "Visitor", "headline": "Woman holding flowers at the door"}
+        quick_patch = {"side_effect": quick_error} if quick_error is not None else {"return_value": quick}
+        with patch.object(
+                self.rec, "_post_webhook", side_effect=lambda payload: sent.append(payload) or True), patch.object(
+                self.rec, "_capture_live_frame", return_value=b"\xff\xd8live") as capture, patch.object(
+                self.rec.gemini, "quick_look", **quick_patch) as look:
+            self.rec.doorbell_fast_path(
+                self.device, f"live-123-{self.epoch}", self.epoch, received
+            )
+        return sent, capture, look
+
+    def test_snapshot_arrives_in_time_without_ffmpeg(self):
+        sent, capture, look = self.run_fast_path()
+        capture.assert_not_called()
+        look.assert_called_once()
+        self.assertEqual([payload["stage"] for payload in sent], ["ring", "live"])
+        self.assertEqual(sent[0]["event_id"], f"live-123-{self.epoch}")
+        self.assertEqual(sent[0]["tag"], "ring-front-door")
+        self.assertEqual((sent[0]["label"], sent[0]["message"], sent[0]["image"]), ("", "", None))
+        self.assertEqual((sent[1]["label"], sent[1]["message"]),
+                         ("Visitor", "Woman holding flowers at the door"))
+        self.assertTrue(sent[0]["notable"] and sent[1]["notable"])
+
+    def test_ding_topic_maps_hardware_id_to_device(self):
+        with patch.object(recorder.threading, "Thread") as thread:
+            self.rec.handle_mqtt_message("ring/44/camera/5c0011aabbcc/ding/state", b"ON", False)
+            self.rec.handle_mqtt_message("ring/44/camera/5c0011aabbcc/ding/state", b"ON", False)
+        thread.assert_called_once()
+        self.assertIs(thread.call_args.kwargs["args"][0], self.device)
+        recorder.FAST_PATH_SLOT.release()  # the patched thread never ran to release it
+
+    def test_busy_fast_path_skips_press(self):
+        self.assertTrue(recorder.FAST_PATH_SLOT.acquire(blocking=False))
+        try:
+            with patch.object(recorder.threading, "Thread") as thread:
+                self.rec.handle_mqtt_message("ring/44/camera/5c0011aabbcc/ding/state", b"ON", False)
+            thread.assert_not_called()
+        finally:
+            recorder.FAST_PATH_SLOT.release()
+
+    def test_late_description_is_not_sent(self):
+        sent = []
+        with patch.object(self.rec, "_post_webhook", side_effect=lambda payload: sent.append(payload) or True), \
+                patch.object(self.rec, "_wait_for_snapshot", return_value=b"\xff\xd8x"), \
+                patch.object(self.rec.gemini, "quick_look", return_value={"label": "V", "headline": "H"}):
+            self.rec.doorbell_fast_path(
+                self.device, "live-123-1", self.epoch, recorder.time.monotonic() - 31
+            )
+        self.assertEqual([payload["stage"] for payload in sent], ["ring"])
+
+    def test_retained_snapshot_is_ignored(self):
+        topic = "ring/44/camera/5c0011aabbcc/snapshot/image"
+        with patch.object(self.rec, "_record_snapshot_image") as record:
+            self.rec.handle_mqtt_message(topic, b"\xff\xd8stale", True)
+        record.assert_not_called()
+
+    def test_missing_snapshot_uses_ffmpeg(self):
+        sent, capture, look = self.run_fast_path(snapshot=False)
+        capture.assert_called_once_with("5c0011aabbcc")
+        look.assert_called_once_with([b"\xff\xd8live"], ANY)
+        self.assertEqual([payload["stage"] for payload in sent], ["ring", "live"])
+
+    def test_quick_look_failure_only_sends_ring_webhook(self):
+        sent, capture, look = self.run_fast_path(
+            quick_error=recorder.GeminiError("unavailable", transient=True)
+        )
+        capture.assert_not_called()
+        look.assert_called_once()
+        self.assertEqual([payload["stage"] for payload in sent], ["ring"])
 
 
 class LocalDatabaseTests(Fixture):

@@ -14,6 +14,7 @@ import os
 import queue
 import re
 import signal
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -24,7 +25,7 @@ from datetime import date, datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlencode, unquote, urlparse
 from urllib.request import Request, urlopen
@@ -84,6 +85,20 @@ TRACK_FRAME_WIDTH = 384
 DEFAULT_HERO_OFFSET = 3.0
 THUMB_LINK_SECONDS = 7 * 24 * 3600
 FFMPEG_TIMEOUT = 30
+LIVE_FRAME_TIMEOUT = 10
+DOORBELL_DEDUPE_SECONDS = 30.0
+# A fast description older than this is useless (the clip analysis has caught up), so drop it.
+DOORBELL_LIVE_MAX_AGE = 30.0
+FAST_PATH_SLOT = threading.BoundedSemaphore(1)
+MAX_MQTT_PACKET_BYTES = 16 * 1024 * 1024
+MAX_SNAPSHOT_BYTES = 12 * 1024 * 1024
+MQTT_KEEPALIVE_SECONDS = 30
+RING_MQTT_TOPICS = (
+    "ring/+/camera/+/ding/state",
+    "ring/+/camera/+/snapshot/#",
+)
+RING_LIVE_HOST = "ring-mqtt.media.svc.cluster.local"
+RING_HARDWARE_ID = re.compile(r"[0-9a-f]{12}")
 # Each decode of a 2K Ring clip costs tens of MB; a timeline full of uncached thumbnails
 # must queue here instead of OOM-killing the pod.
 FFMPEG_SLOTS = threading.BoundedSemaphore(2)
@@ -95,6 +110,218 @@ BACKLOG_AGE = timedelta(hours=1)
 BACKLOG_PACE_SECONDS = 12
 SAFE_SLUG = re.compile(r"[^a-z0-9_-]+")
 SAFE_EVENT_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def mqtt_encode_remaining_length(value: int) -> bytes:
+    if value < 0 or value > 268_435_455:
+        raise ValueError("MQTT remaining length is out of range")
+    encoded = bytearray()
+    while True:
+        digit = value % 128
+        value //= 128
+        if value:
+            digit |= 0x80
+        encoded.append(digit)
+        if not value:
+            return bytes(encoded)
+
+
+def mqtt_decode_remaining_length(data: bytes, offset: int = 0) -> tuple[int, int]:
+    value = 0
+    multiplier = 1
+    for index in range(4):
+        if offset + index >= len(data):
+            raise ValueError("MQTT remaining length is incomplete")
+        digit = data[offset + index]
+        value += (digit & 0x7f) * multiplier
+        if not digit & 0x80:
+            return value, offset + index + 1
+        multiplier *= 128
+    raise ValueError("MQTT remaining length exceeds four bytes")
+
+
+def mqtt_packet(packet_type: int, payload: bytes) -> bytes:
+    return bytes((packet_type,)) + mqtt_encode_remaining_length(len(payload)) + payload
+
+
+def mqtt_parse_publish(packet: bytes) -> tuple[str, bytes, bool] | None:
+    if not packet or packet[0] >> 4 != 3:
+        return None
+    qos = (packet[0] >> 1) & 0x03
+    if qos != 0:
+        raise ValueError("Only MQTT QoS 0 PUBLISH packets are supported")
+    remaining, offset = mqtt_decode_remaining_length(packet, 1)
+    if remaining != len(packet) - offset or remaining < 2:
+        raise ValueError("MQTT PUBLISH packet has an invalid length")
+    topic_length = int.from_bytes(packet[offset : offset + 2], "big")
+    topic_start = offset + 2
+    topic_end = topic_start + topic_length
+    if not topic_length or topic_end > len(packet):
+        raise ValueError("MQTT PUBLISH packet has an invalid topic")
+    try:
+        topic = packet[topic_start:topic_end].decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("MQTT PUBLISH topic is not UTF-8") from error
+    return topic, packet[topic_end:], bool(packet[0] & 0x01)
+
+
+def parse_ring_topic(topic: str) -> tuple[str, str] | None:
+    parts = topic.split("/")
+    if len(parts) < 6 or parts[0] != "ring" or parts[2] != "camera":
+        return None
+    # ring-mqtt names cameras by Ring's hardware device_id (12 hex digits), not the doorbot id.
+    device_id = parts[3].lower()
+    if not RING_HARDWARE_ID.fullmatch(device_id):
+        return None
+    if parts[4:] == ["ding", "state"]:
+        return device_id, "ding"
+    if parts[4:] == ["snapshot", "image"]:
+        return device_id, "snapshot_image"
+    if parts[4:] == ["snapshot", "attributes"]:
+        return device_id, "snapshot_attributes"
+    return None
+
+
+def _mqtt_string(value: str) -> bytes:
+    encoded = value.encode("utf-8")
+    if len(encoded) > 65_535:
+        raise ValueError("MQTT string is too long")
+    return len(encoded).to_bytes(2, "big") + encoded
+
+
+def _mqtt_read_exact(connection: socket.socket, size: int) -> bytes:
+    result = bytearray()
+    while len(result) < size:
+        chunk = connection.recv(size - len(result))
+        if not chunk:
+            raise OSError("MQTT connection closed")
+        result.extend(chunk)
+    return bytes(result)
+
+
+def _mqtt_read_packet(connection: socket.socket) -> bytes:
+    first = _mqtt_read_exact(connection, 1)
+    idle_timeout = connection.gettimeout()
+    # The short timeout only paces keepalive between packets; once a packet has started,
+    # timing out half way through it would leave the stream out of step.
+    connection.settimeout(max(idle_timeout or 0, 10))
+    try:
+        return first + _mqtt_read_rest(connection)
+    except socket.timeout as error:
+        raise ConnectionError("MQTT packet stalled half way") from error
+    finally:
+        connection.settimeout(idle_timeout)
+
+
+def _mqtt_read_rest(connection: socket.socket) -> bytes:
+    encoded = bytearray()
+    for _ in range(4):
+        digit = _mqtt_read_exact(connection, 1)[0]
+        encoded.append(digit)
+        if not digit & 0x80:
+            break
+    else:
+        raise ValueError("MQTT remaining length exceeds four bytes")
+    remaining, _ = mqtt_decode_remaining_length(bytes(encoded))
+    if remaining > MAX_MQTT_PACKET_BYTES:
+        raise ValueError("MQTT packet is too large")
+    return bytes(encoded) + _mqtt_read_exact(connection, remaining)
+
+
+class DingDeduplicator:
+    def __init__(self, window: float = DOORBELL_DEDUPE_SECONDS) -> None:
+        self.window = window
+        self._last: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def accept(self, device_id: str, now: float | None = None) -> bool:
+        current = time.monotonic() if now is None else now
+        with self._lock:
+            previous = self._last.get(device_id)
+            if previous is not None and current - previous < self.window:
+                return False
+            self._last[device_id] = current
+        return True
+
+
+class MQTTSubscriber:
+    def __init__(self, url: str, on_message: Callable[[str, bytes, bool], None]) -> None:
+        self.url = url
+        self.on_message = on_message
+
+    def _address(self) -> tuple[str, int]:
+        parsed = urlparse(self.url)
+        if parsed.scheme != "mqtt" or not parsed.hostname:
+            raise ValueError("MQTT_URL must use mqtt:// with a hostname")
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("MQTT_URL credentials are not supported")
+        return parsed.hostname, parsed.port or 1883
+
+    def _connect_packet(self) -> bytes:
+        client_id = f"ring-recorder-{os.getpid()}"
+        body = _mqtt_string("MQTT") + bytes((4, 2))
+        body += MQTT_KEEPALIVE_SECONDS.to_bytes(2, "big") + _mqtt_string(client_id)
+        return mqtt_packet(0x10, body)
+
+    @staticmethod
+    def _subscribe_packet() -> bytes:
+        body = (1).to_bytes(2, "big")
+        for topic in RING_MQTT_TOPICS:
+            body += _mqtt_string(topic) + b"\x00"
+        return mqtt_packet(0x82, body)
+
+    def _session(self, stop: threading.Event) -> None:
+        host, port = self._address()
+        with socket.create_connection((host, port), timeout=10) as connection:
+            connection.settimeout(5)
+            connection.sendall(self._connect_packet())
+            connack = _mqtt_read_packet(connection)
+            if connack != b"\x20\x02\x00\x00":
+                raise OSError("MQTT broker rejected the connection")
+            connection.sendall(self._subscribe_packet())
+            connection.settimeout(1)
+            # MQTT keepalive is measured on what the client sends, not on what it receives.
+            last_sent = time.monotonic()
+            ping_sent: float | None = None
+            while not stop.is_set():
+                # Check the keepalive timers on every pass: steady inbound traffic must not
+                # starve PINGREQ (the broker would drop us) or hide a missing PINGRESP.
+                now = time.monotonic()
+                if ping_sent is not None and now - ping_sent >= 10:
+                    raise TimeoutError("MQTT PINGRESP timed out")
+                if ping_sent is None and now - last_sent >= MQTT_KEEPALIVE_SECONDS:
+                    connection.sendall(b"\xc0\x00")
+                    ping_sent = last_sent = now
+                try:
+                    packet = _mqtt_read_packet(connection)
+                except socket.timeout:
+                    continue
+                if packet[0] >> 4 == 13:
+                    ping_sent = None
+                    continue
+                parsed = mqtt_parse_publish(packet)
+                if parsed is None:
+                    continue
+                try:
+                    self.on_message(*parsed)
+                except Exception:
+                    LOG.exception("MQTT message handler crashed")
+
+    def run(self, stop: threading.Event) -> None:
+        backoff = 1.0
+        while not stop.is_set():
+            started = time.monotonic()
+            try:
+                self._session(stop)
+                return
+            except Exception as error:
+                if stop.is_set():
+                    return
+                if time.monotonic() - started >= 60:
+                    backoff = 1.0
+                LOG.warning("MQTT subscriber disconnected: %s; retrying in %.0f s", type(error).__name__, backoff)
+                stop.wait(backoff)
+                backoff = min(backoff * 2, 30.0)
 
 
 class AuthenticationError(RuntimeError):
@@ -331,6 +558,8 @@ class Config:
         self.fast_poll_seconds = max(5, int(os.environ.get("FAST_POLL_SECONDS", "15")))
         self.gemini_quick_model = os.environ.get("GEMINI_QUICK_MODEL", "").strip() or self.gemini_model
         self.ffmpeg = os.environ.get("FFMPEG", "ffmpeg")
+        self.mqtt_url = os.environ.get("MQTT_URL", "").strip()
+        self.fast_snapshot_wait = max(0.0, float(os.environ.get("FAST_SNAPSHOT_WAIT", "1.5")))
         self.scenes = load_scenes(Path(os.environ.get("SCENES_PATH", "/app/scenes.json")))
         # Home Assistant webhook that turns quick looks into phone alerts (policy lives in HA).
         self.ha_webhook_url = os.environ.get("HA_WEBHOOK_URL", "").strip()
@@ -1157,6 +1386,7 @@ class RingClient:
                         "name": name,
                         "slug": slug,
                         "kind": str(raw.get("kind") or group.rstrip("s")),
+                        "hardware_id": str(raw.get("device_id") or "").lower(),
                     }
                 )
         return result
@@ -1625,6 +1855,10 @@ class Recorder:
         self.store.exclude_devices(self.config.gemini_exclude)
         self._devices: list[dict[str, str]] = []
         self._last_full_poll = 0.0
+        self._ding_deduplicator = DingDeduplicator()
+        self._snapshot_condition = threading.Condition()
+        self._snapshot_attributes: dict[str, tuple[float, str]] = {}
+        self._snapshots: dict[str, list[tuple[float, bytes, str | None]]] = {}
 
     def _priority(self, event_id: str) -> float:
         row = self.store.get_row(event_id)
@@ -1678,6 +1912,23 @@ class Recorder:
         signature = sign_thumb(self.config.api_token, event_id, expires)
         return f"{self.config.notify_base_url}/thumbs/{quote(event_id)}.jpg?exp={expires}&sig={signature}"
 
+    def _post_webhook(self, payload: dict[str, Any]) -> bool:
+        if not self.config.ha_webhook_url:
+            return False
+        request = Request(
+            self.config.ha_webhook_url,
+            data=json_bytes(payload),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urlopen(request, timeout=10):
+                pass
+            return True
+        except (HTTPError, URLError, OSError) as error:
+            LOG.warning("Home Assistant webhook failed: %s", type(error).__name__)
+            return False
+
     def notify(self, row: sqlite3.Row, stage: str, label: str, message: str, notable: bool) -> None:
         if not self.config.ha_webhook_url:
             return
@@ -1697,17 +1948,260 @@ class Recorder:
             "notable": notable,
             "image": self.thumb_link(str(row["event_id"])),
         }
-        request = Request(
-            self.config.ha_webhook_url,
-            data=json_bytes(payload),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+        self._post_webhook(payload)
+
+    def _device_for_hardware_id(self, hardware_id: str) -> dict[str, Any] | None:
+        for device in self._devices:
+            if device.get("hardware_id") == hardware_id:
+                return device
+        return None
+
+    def _record_snapshot_attributes(self, device_id: str, payload: bytes) -> None:
         try:
-            with urlopen(request, timeout=10):
-                pass
-        except (HTTPError, URLError, OSError) as error:
-            LOG.warning("Home Assistant webhook failed: %s", type(error).__name__)
+            attributes = json.loads(payload)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return
+        if not isinstance(attributes, dict) or not isinstance(attributes.get("type"), str):
+            return
+        received = time.monotonic()
+        snapshot_type = attributes["type"]
+        with self._snapshot_condition:
+            self._snapshot_attributes[device_id] = (received, snapshot_type)
+            candidates = self._snapshots.get(device_id, [])
+            if candidates and 0 <= received - candidates[-1][0] <= 1.0:
+                at, image, _ = candidates[-1]
+                candidates[-1] = (at, image, snapshot_type)
+            self._snapshot_condition.notify_all()
+
+    def _record_snapshot_image(
+        self, device_id: str, payload: bytes, received: float | None = None
+    ) -> None:
+        if len(payload) > MAX_SNAPSHOT_BYTES or not payload.startswith(b"\xff\xd8"):
+            return
+        at = time.monotonic() if received is None else received
+        with self._snapshot_condition:
+            attributes = self._snapshot_attributes.get(device_id)
+            snapshot_type = attributes[1] if attributes and 0 <= at - attributes[0] <= 2.0 else None
+            candidates = self._snapshots.setdefault(device_id, [])
+            candidates[:] = [candidate for candidate in candidates if at - candidate[0] <= 10.0]
+            candidates.append((at, payload, snapshot_type))
+            del candidates[:-4]
+            self._snapshot_condition.notify_all()
+
+    def _wait_for_snapshot(self, device_id: str, after: float, timeout: float) -> bytes | None:
+        deadline = time.monotonic() + timeout
+        with self._snapshot_condition:
+            while True:
+                candidates = [
+                    candidate for candidate in self._snapshots.get(device_id, [])
+                    if candidate[0] > after
+                ]
+                ding = next((image for _, image, kind in reversed(candidates) if kind == "ding"), None)
+                if ding is not None:
+                    return ding
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return candidates[-1][1] if candidates else None
+                self._snapshot_condition.wait(remaining)
+
+    def handle_mqtt_message(self, topic: str, payload: bytes, retained: bool) -> None:
+        if retained:
+            return
+        parsed = parse_ring_topic(topic)
+        if parsed is None:
+            return
+        device_id, message_type = parsed
+        device = self._device_for_hardware_id(device_id)
+        if device is None or device["slug"] not in self.config.alert_devices:
+            return
+        if message_type == "snapshot_attributes":
+            self._record_snapshot_attributes(device_id, payload)
+            return
+        if message_type == "snapshot_image":
+            self._record_snapshot_image(device_id, payload)
+            return
+        if payload.strip().upper() != b"ON":
+            return
+        received = time.monotonic()
+        if not self._ding_deduplicator.accept(device_id, received):
+            return
+        if not FAST_PATH_SLOT.acquire(blocking=False):
+            LOG.warning("Doorbell fast path still busy; leaving this press to the clip analysis")
+            return
+        epoch = int(time.time())
+        event_id = f"live-{device['id']}-{epoch}"
+        try:
+            threading.Thread(
+                target=self._fast_path_slot,
+                args=(device, event_id, epoch, received),
+                name=f"doorbell-{device_id}",
+                daemon=True,
+            ).start()
+        except BaseException:
+            FAST_PATH_SLOT.release()
+            raise
+
+    def _fast_payload(
+        self,
+        device: dict[str, Any],
+        event_id: str,
+        epoch: int,
+        stage: str,
+        label: str,
+        message: str,
+    ) -> dict[str, Any]:
+        created = datetime.fromtimestamp(epoch, timezone.utc)
+        return {
+            "event_id": event_id,
+            "tag": f"ring-{device['slug']}",
+            "stage": stage,
+            "camera": device["name"],
+            "camera_slug": device["slug"],
+            "kind": "ding",
+            "time": created.astimezone(self.config.time_zone).strftime("%H:%M"),
+            "label": label,
+            "message": message,
+            "notable": True,
+            "image": None,
+        }
+
+    def _capture_live_frame(self, device_id: str) -> bytes:
+        if not RING_HARDWARE_ID.fullmatch(device_id):
+            raise ValueError("Ring hardware id is not 12 hex digits")
+        url = f"rtsp://{RING_LIVE_HOST}:8554/{device_id}_live"
+        command = [
+            self.config.ffmpeg,
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-rtsp_transport",
+            "tcp",
+            "-i",
+            url,
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "pipe:1",
+        ]
+        with FFMPEG_SLOTS:
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                frame, _ = process.communicate(timeout=LIVE_FRAME_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise
+        if process.returncode != 0 or not frame.startswith(b"\xff\xd8"):
+            raise ValueError("ffmpeg returned no JPEG frame")
+        return frame
+
+    def _log_fast_timing(
+        self,
+        device: dict[str, Any],
+        event_id: str,
+        epoch: int,
+        started: float,
+        ring_webhook: float,
+        image_source: str,
+        image_done: float | None,
+        gemini: float | None,
+        live_webhook: float | None,
+        result: str,
+    ) -> None:
+        image_latency = (image_done - started) * 1000 if image_done is not None else -1.0
+        total = (time.monotonic() - started) * 1000
+        LOG.info(
+            "Doorbell fast path camera=%s event_id=%s ding_epoch=%d ring_webhook_ms=%.0f "
+            "image_source=%s image_ms=%.0f gemini_ms=%.0f live_webhook_ms=%.0f total_ms=%.0f result=%s",
+            device["slug"], event_id, epoch, ring_webhook * 1000, image_source, image_latency,
+            gemini * 1000 if gemini is not None else -1.0,
+            live_webhook * 1000 if live_webhook is not None else -1.0, total, result,
+        )
+
+    def _fast_path_slot(self, *args: Any) -> None:
+        try:
+            self.doorbell_fast_path(*args)
+        except Exception:
+            LOG.exception("Doorbell fast path crashed")
+        finally:
+            FAST_PATH_SLOT.release()
+
+    def doorbell_fast_path(
+        self,
+        device: dict[str, Any],
+        event_id: str,
+        epoch: int,
+        received: float,
+    ) -> None:
+        started = received
+        webhook_started = time.monotonic()
+        self._post_webhook(self._fast_payload(device, event_id, epoch, "ring", "", ""))
+        ring_webhook = time.monotonic() - webhook_started
+        image_source = "snapshot"
+        try:
+            frame = self._wait_for_snapshot(
+                str(device["hardware_id"]), received, self.config.fast_snapshot_wait
+            )
+            if frame is None:
+                image_source = "rtsp"
+                frame = self._capture_live_frame(str(device["hardware_id"]))
+            image_done = time.monotonic()
+        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+            LOG.warning("Doorbell fast path image failed for %s: %s", device["slug"], type(error).__name__)
+            self._log_fast_timing(
+                device, event_id, epoch, started, ring_webhook, image_source, None, None, None,
+                "image_failed",
+            )
+            return
+        gemini_started = time.monotonic()
+        created = datetime.fromtimestamp(epoch, timezone.utc)
+        event = {
+            "event_id": event_id,
+            "created_at": iso_utc(created),
+            "local_time": created.astimezone(self.config.time_zone).isoformat(),
+            "device": device["slug"],
+            "device_name": device["name"],
+            "kind": "ding",
+            "detection": "doorbell press",
+        }
+        try:
+            quick = self.gemini.quick_look([frame], event)
+            if not isinstance(quick, dict):
+                raise GeminiError("Gemini quick look was not an object")
+        except Exception as error:
+            gemini = time.monotonic() - gemini_started
+            LOG.warning("Doorbell fast path quick look failed for %s: %s", device["slug"], type(error).__name__)
+            self._log_fast_timing(
+                device, event_id, epoch, started, ring_webhook, image_source, image_done, gemini,
+                None, "quick_failed",
+            )
+            return
+        gemini = time.monotonic() - gemini_started
+        if time.monotonic() - received > DOORBELL_LIVE_MAX_AGE:
+            self._log_fast_timing(
+                device, event_id, epoch, started, ring_webhook, image_source, image_done, gemini,
+                None, "too_late",
+            )
+            return
+        live_started = time.monotonic()
+        self._post_webhook(
+            self._fast_payload(
+                device,
+                event_id,
+                epoch,
+                "live",
+                str(quick.get("label") or ""),
+                str(quick.get("headline") or ""),
+            )
+        )
+        live_webhook = time.monotonic() - live_started
+        self._log_fast_timing(
+            device, event_id, epoch, started, ring_webhook, image_source, image_done, gemini,
+            live_webhook, "ok",
+        )
 
     def should_alert(self, row: sqlite3.Row, quick: dict[str, Any]) -> bool:
         if row["kind"] == "ding" or quick.get("notable") is True:
@@ -2709,6 +3203,17 @@ def main() -> None:
         threading.Thread(target=recorder.analysis_loop, args=(stop,), name="gemini-worker", daemon=True),
         threading.Thread(target=recorder.retention_loop, args=(stop,), name="retention", daemon=True),
     ]
+    if recorder.config.mqtt_url:
+        subscriber = MQTTSubscriber(recorder.config.mqtt_url, recorder.handle_mqtt_message)
+
+        def listen() -> None:
+            # Topics name cameras by hardware id, which only the first device poll provides.
+            while not recorder._devices:
+                if stop.wait(1):
+                    return
+            subscriber.run(stop)
+
+        threads.append(threading.Thread(target=listen, name="ring-mqtt", daemon=True))
     for thread in threads:
         thread.start()
     LOG.info("Ring recorder listening on port %d", recorder.config.port)
