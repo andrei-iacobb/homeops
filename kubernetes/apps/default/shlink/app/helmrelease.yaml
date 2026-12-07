@@ -65,7 +65,7 @@ spec:
             image:
               # Patched rebuild (libxml2 CVE-2026-86144), see andrei/patched-images.
               repository: ghcr.io/andrei-iacobb/patched/shlink-web-client
-              tag: 4.9.1-p20261128@sha256:70976d50efa72d9b8d3b32da1c22056f8a33c056a784cba833b5d7c99fec38b5
+              tag: 4.9.1-p20261207@sha256:cc05605151318a6bda35909995befbcad40cbf165b17e50bc022ce226fb468e5
             env:
               TZ: Europe/London
             probes:
