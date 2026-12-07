@@ -18,7 +18,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/minecraft-bedrock-server
-              tag: 2026.11.1-p20261128@sha256:9290eff916eea7fbe309cab124a23b42f20bb43e75fad637094ce11c239d591a
+              tag: 2026.11.1-p20261207@sha256:a10b5c193c75f236db380559eccb136c0e73f9bc8fa6831ab28c8c1811952821
             env:
               EULA: "TRUE"
               TZ: Europe/London
