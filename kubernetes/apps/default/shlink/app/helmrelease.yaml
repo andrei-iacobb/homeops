@@ -17,7 +17,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/shlink
-              tag: 5.1.9-p20261128@sha256:7567c5de6d6b27390d08ff6d7343778535c7944d911dbae720f8c6cab535da11
+              tag: 5.1.9-p20261207@sha256:2a2480b1138caff3f6b680cbc89c83f60a690bb00ecc23db8bcb3bd622e7aac8
             env:
               TZ: Europe/London
               DEFAULT_DOMAIN: s.iacobapp.dev
