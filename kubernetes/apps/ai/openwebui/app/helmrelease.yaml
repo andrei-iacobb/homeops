@@ -17,8 +17,8 @@ spec:
         containers:
           app:
             image:
-              repository: ghcr.io/open-webui/open-webui
-              tag: v0.14.0
+              repository: git.iacob.co.uk/andrei/open-webui
+              tag: 2135049c798235f524210f03db3f7a2513b50143
             env:
               TZ: Europe/London
               HOME: /app/backend/data
