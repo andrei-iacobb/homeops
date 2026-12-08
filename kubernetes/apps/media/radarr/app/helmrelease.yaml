@@ -26,7 +26,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/radarr
-              tag: 7.1.0.10948-p20261128@sha256:abd452a1251f2d35e788ebf429281117d47a9f3c4fe3a6d8ef5b198d0e19f60b
+              tag: 7.1.0.10948-p20261207@sha256:8f137dfb4753c0e14eef4b1ac57d73d5710df529fd3279643ac4ff07bfe42277
             env:
               TZ: Europe/London
               RADARR__PORT: &port 7878
