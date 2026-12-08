@@ -26,7 +26,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/bookshelf
-              tag: hardcover-v0.4.21.182-p20261128@sha256:f12ac66c0c7335fe8b3c471b603ae67ff78d95363da7e1fd18880efb3a40f700
+              tag: hardcover-v0.4.21.182-p20261207@sha256:c903f65d7dca91b094b7de2561cf6e3e221b66a742f45e6d31cb71ab0a07f29b
             env:
               TZ: Europe/London
               READARR__PORT: &port 8787
