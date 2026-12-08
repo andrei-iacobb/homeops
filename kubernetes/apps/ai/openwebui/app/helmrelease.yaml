@@ -1,0 +1,107 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: openwebui
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: openwebui
+  interval: 1h
+  values:
+    controllers:
+      openwebui:
+        strategy: Recreate
+        annotations:
+          reloader.stakater.com/auto: "true"
+        containers:
+          app:
+            image:
+              repository: ghcr.io/open-webui/open-webui
+              tag: v0.14.0
+            env:
+              TZ: Europe/London
+              HOME: /app/backend/data
+              USER: openwebui
+              WEBUI_URL: https://openwebui.iacob.co.uk
+              ENABLE_OPENAI_API: "true"
+              OPENAI_API_BASE_URL: http://cliproxy.code.svc.cluster.local:8317/v1
+              ENABLE_OLLAMA_API: "false"
+              ENABLE_SIGNUP: "false"
+              ENABLE_COMMUNITY_SHARING: "false"
+              ENABLE_MEMORIES: "true"
+              ENABLE_MEMORY_SYSTEM_CONTEXT: "true"
+              ENABLE_MEMORY_BACKGROUND_REVIEW: "true"
+              MEMORIES_REVIEW_INTERVAL_TURNS: "4"
+              ENABLE_RAG_WEB_SEARCH: "true"
+              DEFAULT_MODELS: claude-sonnet-5-5
+            envFrom:
+              - secretRef:
+                  name: openwebui-secret
+            probes:
+              startup:
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8080
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 30
+              liveness: &probes
+                enabled: true
+                custom: true
+                spec:
+                  httpGet:
+                    path: /health
+                    port: 8080
+                  periodSeconds: 15
+                  timeoutSeconds: 5
+                  failureThreshold: 3
+              readiness: *probes
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: false
+              capabilities:
+                drop: ["ALL"]
+            resources:
+              requests:
+                cpu: 100m
+                memory: 512Mi
+              limits:
+                cpu: 4000m
+                memory: 4Gi
+    defaultPodOptions:
+      imagePullSecrets:
+        - name: git-iacob-pull-secret
+      securityContext:
+        runAsNonRoot: false
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+    service:
+      app:
+        ports:
+          http:
+            port: 8080
+    persistence:
+      data:
+        type: persistentVolumeClaim
+        storageClass: openebs-hostpath
+        size: 20Gi
+        accessMode: ReadWriteOnce
+        globalMounts:
+          - path: /app/backend/data
+    route:
+      app:
+        hostnames: ["openwebui.iacob.co.uk"]
+        parentRefs:
+          - name: envoy-external
+            namespace: network
+            sectionName: https
+        rules:
+          - backendRefs:
+              - identifier: app
+                port: 8080

@@ -64,6 +64,25 @@ spec:
             - port: "8317"
               protocol: TCP
 ---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cliproxy-openwebui
+  namespace: code
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: cliproxy
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: ai
+            app.kubernetes.io/name: openwebui
+      toPorts:
+        - ports:
+            - port: "8317"
+              protocol: TCP
+---
 # The fleet desktops (webtop sidecars, :3000) have no auth of their own and a
 # passwordless-sudo terminal. Only Envoy (behind Authentik) and Homepage may
 # reach them; deny overrides the broad intra-namespace and monitoring allows

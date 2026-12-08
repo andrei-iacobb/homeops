@@ -1,0 +1,41 @@
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: terminals
+spec:
+  chartRef:
+    kind: OCIRepository
+    name: terminals
+  interval: 1h
+  values:
+    existingSecret: terminals-secret
+    crd:
+      install: true
+    terminalDefaults:
+      persistence:
+        enabled: true
+        size: 5Gi
+        storageClass: openebs-hostpath
+    operator:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+    orchestrator:
+      backend: kubernetes-operator
+      terminalImage: ghcr.io/open-webui/open-terminal:latest
+      terminalImagePullPolicy: IfNotPresent
+      idleTimeoutMinutes: 30
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+    networkPolicy:
+      enabled: false
