@@ -42,7 +42,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/plausible
-              tag: v3.2.2-p20261128@sha256:b64adbb45e9f7ec3405a7f31470172ec83559e4fdeab9000603ae93a5213d1ef
+              tag: v3.2.2-p20261207@sha256:35f1096bd00facb830c8580a588f885ce3ac344dc17b801a0a3cef5d889bd9da
             command:
               - sh
               - -c
