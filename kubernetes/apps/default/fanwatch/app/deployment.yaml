@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
         - name: fanwatch
-          image: ghcr.io/andrei-iacobb/patched/python:3.15.2-slim-p20261128@sha256:d9b8f4d6b55bbc774e239eb0d1da2990bf3a0a499e87026581d211e9b0558568
+          image: ghcr.io/andrei-iacobb/patched/python:3.15.2-slim-p20261207@sha256:8753503cc339257a05b3c86d747e584aa1d2438d3ab93960970ee1abea81d470
           command: ["python3", "/app/app.py"]
           ports:
             - name: http
