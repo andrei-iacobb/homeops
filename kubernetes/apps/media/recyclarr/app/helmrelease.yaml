@@ -16,7 +16,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/recyclarr
-              tag: 8.8.1-p20261128@sha256:41ef275afb2ecb4b9f0cf546f34215d59b831544a8ceb755ccd0dd81b2d2f9e7
+              tag: 8.8.1-p20261207@sha256:5c7f9acafcbd2b2e3d732468185d3c12a247bd29ddf0f449e1d87bdedc04d364
             env:
               PUID:
                 valueFrom:
