@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
       - name: exporter
-        image: ghcr.io/andrei-iacobb/patched/prometheus-pve-exporter:3.12.0-p20261128@sha256:e35c8ec46e5ac37680ce815fac757339b8e857c9d4dae921d97a4b1ab2cb2b8e
+        image: ghcr.io/andrei-iacobb/patched/prometheus-pve-exporter:3.12.0-p20261207@sha256:4d0955434c02bc5dc6c69e93df941ce6c908598172d39060f0cc8b0686dc4b50
         env:
         - name: PROXMOX_HOST
           valueFrom:
