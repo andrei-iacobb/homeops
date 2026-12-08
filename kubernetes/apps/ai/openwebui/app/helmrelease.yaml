@@ -18,7 +18,7 @@ spec:
           app:
             image:
               repository: git.iacob.co.uk/andrei/open-webui
-              tag: 2135049c798235f524210f03db3f7a2513b50143
+              tag: 5af13fe60460ab6b136e0cfbc515f33e46870ec7
             env:
               TZ: Europe/London
               HOME: /app/backend/data
@@ -34,6 +34,7 @@ spec:
               ENABLE_MEMORY_BACKGROUND_REVIEW: "true"
               MEMORIES_REVIEW_INTERVAL_TURNS: "4"
               ENABLE_RAG_WEB_SEARCH: "true"
+              ENABLE_TOOL_PERMISSIONS: "true"
               CLIPROXY_HIDE_PREFIXES: "vercel/,work/,api/"
               DEFAULT_MODELS: claude-sonnet-5-5
             envFrom:
