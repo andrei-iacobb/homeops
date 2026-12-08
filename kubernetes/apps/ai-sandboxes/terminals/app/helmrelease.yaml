@@ -11,7 +11,7 @@ spec:
   values:
     existingSecret: terminals-secret
     crd:
-      install: true
+      install: false
     terminalDefaults:
       persistence:
         enabled: true
@@ -30,6 +30,9 @@ spec:
       terminalImage: ghcr.io/open-webui/open-terminal:latest
       terminalImagePullPolicy: IfNotPresent
       idleTimeoutMinutes: 30
+      extraEnvVars:
+        - name: TERMINALS_KUBERNETES_STORAGE_CLASS
+          value: openebs-hostpath
       resources:
         requests:
           cpu: 50m
