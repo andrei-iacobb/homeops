@@ -26,7 +26,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/qbittorrent
-              tag: 5.3.1-p20261128@sha256:484fbeebd80134856e569d64007be7f7b9fd359cbd1aa064ff8d74381f2082ef
+              tag: 5.3.1-p20261207@sha256:08688621ca1d3845e444373c8a1519f085ddb9fe4567e1a90fe26de9bf614a69
             env:
               TZ: Europe/London
               QBT_WEBUI_PORT: &port 8080
