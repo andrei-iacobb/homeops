@@ -66,7 +66,7 @@ spec:
           guest-proxy:
             image:
               repository: ghcr.io/andrei-iacobb/patched/nginx
-              tag: 1.31.10-alpine-p20261128@sha256:d295bc35a2ac0ddb18da3bfda8ce2bcc5b67aac1aa3195faf9ec828223a854af
+              tag: 1.31.10-alpine-p20261207@sha256:12faef5290efa65fae58abe7acb0567c0a92be903bb37e4d57722a8c9f4bf3f7
             command: ["/usr/sbin/nginx"]
             args: ["-c", "/etc/nginx/nginx.conf", "-g", "daemon off;"]
             probes:
