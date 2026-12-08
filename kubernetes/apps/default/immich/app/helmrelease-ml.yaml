@@ -16,7 +16,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/immich-machine-learning
-              tag: v3.4.2-p20261128@sha256:fc925e5bf907d017255e18e2d3549e0aa1aa074b19b3baed2cdf30bfc8aeef5d
+              tag: v3.4.2-p20261207@sha256:d07b6cd1878e6d3f247913169142442515198cf33014b98074c9b254df918bc9
             env:
               HOME: /cache
             probes:
