@@ -34,6 +34,7 @@ spec:
               ENABLE_MEMORY_BACKGROUND_REVIEW: "true"
               MEMORIES_REVIEW_INTERVAL_TURNS: "4"
               ENABLE_RAG_WEB_SEARCH: "true"
+              CLIPROXY_HIDE_PREFIXES: "vercel/,work/,api/"
               DEFAULT_MODELS: claude-sonnet-5-5
             envFrom:
               - secretRef:
@@ -80,6 +81,7 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+        supplementalGroups: [0]
         fsGroupChangePolicy: OnRootMismatch
     service:
       app:
