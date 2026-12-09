@@ -26,7 +26,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/lidarr
-              tag: 3.2.1.5196-p20261207@sha256:63e39015e4703eb907dec614b81f917820bcee3253347fab1ea6b7f6fa1c8963
+              tag: 3.2.1.5196-p20261208.2@sha256:dcaefbaca0d183d9236eee49682fbc4a39b3eb5bc694466b5f77dc4d9e856952
             env:
               TZ: Europe/London
               LIDARR__PORT: &port 8686
