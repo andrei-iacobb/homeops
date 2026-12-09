@@ -1,6 +1,6 @@
 # TrueNAS API Exporter - pulls metrics from TrueNAS REST API
 # Based on https://github.com/alexlmiller/truenas-grafana
-FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15.3-slim@sha256:3d798c82cc312c95993cb79b1b22b02c838fc5fa6f43beb5cffe75d067cadc4e
 
 WORKDIR /app
 COPY app/resources/truenas-exporter.py ./truenas-exporter.py
