@@ -18,7 +18,7 @@ spec:
           app:
             image:
               repository: git.iacob.co.uk/andrei/open-webui
-              tag: 92946dc2795e61452068e0f07a16b792002b50d5
+              tag: 514853f361bf46789a58253649fa13da9b403bff
             env:
               TZ: Europe/London
               HOME: /app/backend/data
