@@ -20,7 +20,7 @@ spec:
     spec:
       containers:
       - name: exporter
-        image: ghcr.io/andrei-iacobb/patched/truenas-exporter:security-20261028-a720c4c9-p20261128@sha256:c39b313d980190d101630d31b71b0fc74de89682de6e1a55aa4c1a49068c3fe9
+        image: ghcr.io/andrei-iacobb/patched/truenas-exporter:security-20261028-a720c4c9-p20261207@sha256:0e82888d5e647456220260f0cb7dbc9df5c27a64631fa5b5555cb2289448050c
         ports:
         - name: metrics
           containerPort: 9814
