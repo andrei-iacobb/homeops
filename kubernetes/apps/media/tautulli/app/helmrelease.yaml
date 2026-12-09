@@ -16,7 +16,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/tautulli
-              tag: 2.19.1-p20261128@sha256:8abc50dd16acf22a2fc7349159723463a7e00227eb3f55f3cc27217d86fbb96a
+              tag: 2.19.1-p20261207@sha256:440de962f0a640247ffce02b12ae58e535f06ae210be25c5327d68a0d8944d9f
             env:
               TZ: Europe/London
               TAUTULLI_HTTP_BASE_URL: https://tautulli.iacob.uk
