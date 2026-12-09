@@ -17,7 +17,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/scrutiny
-              tag: v0.10.0-omnibus-p20261201@sha256:b272c2560353ba09139123aaf05dfd8a45c72fe416607d5e07abc6c33e266653
+              tag: v0.10.0-omnibus-p20261207@sha256:5b22f4416c829565ca5a2fb7535612c8a413e2c2f7d71e3d5fe699e0cc55a827
             env:
               TZ: Europe/London
             probes:
