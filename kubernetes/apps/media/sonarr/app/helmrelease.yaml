@@ -26,7 +26,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/sonarr
-              tag: 5.0.0.3041-p20261128@sha256:9fb15c9a92c598b2f6aeee74a20991e2a29ea238544a6711ca0a8bfe0c6e23ec
+              tag: 5.0.0.3041-p20261208.2@sha256:2070c0743d7198a9d8fccadf5fcebb5ed8fcbb827f9ffae1d8a3d23aed400548
             env:
               TZ: Europe/London
               SONARR__PORT: &port 8989
