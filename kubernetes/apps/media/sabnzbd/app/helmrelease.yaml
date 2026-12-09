@@ -21,7 +21,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/sabnzbd
-              tag: 5.1.3-p20261128@sha256:4ced5dfaf4b66fba696175230faac70a27edd315714654c3a2ed41094e486997
+              tag: 5.1.3-p20261207@sha256:840accf83e211c42fda337a1444f884f2812aab0be63f9087689cf524df95125
             env:
               TZ: Europe/London
               SABNZBD__PORT: &port 80
