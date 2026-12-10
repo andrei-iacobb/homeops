@@ -8,3 +8,4 @@ resources:
   - ./ocirepository.yaml
   - ./pull-secret.sops.yaml
   - ./secret.sops.yaml
+  - ./servicemonitor.yaml
