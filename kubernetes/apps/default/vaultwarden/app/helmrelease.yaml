@@ -16,7 +16,7 @@ spec:
           app:
             image:
               repository: ghcr.io/andrei-iacobb/patched/vaultwarden
-              tag: 1.37.5-p20261128@sha256:bc53acca687d93c8e715498c465bcd237a2031b3c3348f726062498a52b43152
+              tag: 1.37.5-p20261207@sha256:c6b32a272cc9d4be9d54e12b7f3dbf1c8946390d5fc18c50b81526ca7008164d
             env:
               DATABASE_URL:
                 valueFrom:
