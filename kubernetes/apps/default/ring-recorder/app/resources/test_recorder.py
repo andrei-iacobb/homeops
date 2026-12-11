@@ -102,6 +102,16 @@ class RecorderTestCase(unittest.TestCase):
         restarted = recorder.RingClient(self.config, recorder.Metrics())
         self.assertEqual(restarted.refresh_token, "rotated-one")
 
+    def test_token_refresh_omits_hardware_id_header(self):
+        # Ring answers a refresh carrying hardware_id with HTTP 406 (since 2026-12-10).
+        client = recorder.RingClient(self.config, recorder.Metrics())
+        payload = {"access_token": "a", "refresh_token": "r", "expires_in": 3600}
+        with patch.object(recorder, "urlopen", return_value=response_json(payload)) as opened:
+            client.refresh()
+        sent = {name.lower() for name in opened.call_args.args[0].headers}
+        self.assertNotIn("hardware_id", sent)
+        self.assertIn("user-agent", sent)
+
     def test_history_backfills_until_empty_and_stops_at_known_id(self):
         service = self.make_recorder()
         device = {

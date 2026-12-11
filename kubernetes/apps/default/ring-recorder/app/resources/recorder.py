@@ -1285,7 +1285,8 @@ class RingClient:
                 # Ring sits behind Cloudflare, which rejects the default
                 # Python-urllib agent with error 1010 (HTTP 403).
                 "User-Agent": RING_USER_AGENT,
-                "hardware_id": self.config.ring_hardware_id,
+                # No hardware_id here: since 2026-12-10 Ring answers a refresh
+                # that carries one with HTTP 406 and never looks at the token.
             },
             method="POST",
         )
