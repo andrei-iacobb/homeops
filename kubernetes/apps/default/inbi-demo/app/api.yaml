@@ -26,7 +26,7 @@ spec:
         - name: ghcr-pull-secret
       initContainers:
         - name: wait-for-postgres
-          image: postgres:16.15-bookworm@sha256:5264710be20f409750ac6dc4e5706dcef929c87e241605463f0f9aefa932a8d9
+          image: postgres:16.16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
           command:
             - sh
             - -c
