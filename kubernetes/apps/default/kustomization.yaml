@@ -19,6 +19,7 @@ resources:
   - ./website/ks.yaml
   - ./neatplan/ks.yaml
   - ./planum/ks.yaml
+  - ./inbi-demo/ks.yaml
   - ./shlink/ks.yaml
   - ./seedyn/ks.yaml
   - ./holden-systems/ks.yaml
