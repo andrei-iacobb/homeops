@@ -22,6 +22,9 @@ spec:
       name: immich-server-app
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
+      name: inbi-s3
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
       name: petkit-snapshotter
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
