@@ -29,7 +29,7 @@ spec:
       backend: kubernetes-operator
       terminalImage: ghcr.io/open-webui/open-terminal:latest
       terminalImagePullPolicy: IfNotPresent
-      idleTimeoutMinutes: 30
+      idleTimeoutMinutes: 240
       extraEnvVars:
         - name: TERMINALS_KUBERNETES_STORAGE_CLASS
           value: openebs-hostpath
