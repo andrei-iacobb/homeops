@@ -20,7 +20,7 @@ spec:
         - name: ghcr-pull-secret
       containers:
         - name: tablet
-          image: ghcr.io/andrei-iacobb/inbi-fleet-driver-demo:demo-a6b2580483d6@sha256:ae190f9463421c16b2f54508489b696038792187f0f591136ebe981520295399
+          image: ghcr.io/andrei-iacobb/inbi-fleet-driver-demo:demo-a6b2580483d6-r2@sha256:72e7cc7f0c8d60f23afffbb273453efa87822b24ed6715103ae806588b00358d
           env:
             - name: DEMO_LAUNCHER_ORIGIN
               value: https://inbi-demo.iacobapp.dev
