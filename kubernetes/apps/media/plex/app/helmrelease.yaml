@@ -65,11 +65,17 @@ spec:
               capabilities: { drop: ["ALL"] }
             resources:
               requests:
+                ephemeral-storage: 8Gi
                 cpu: 100m
                 memory: 2Gi
               limits:
                 memory: 16Gi
     defaultPodOptions:
+      priorityClassName: plex-priority-1
+      tolerations:
+        - key: node.kubernetes.io/disk-pressure
+          operator: Exists
+          effect: NoSchedule
       securityContext:
         runAsNonRoot: true
         runAsUser: 568
