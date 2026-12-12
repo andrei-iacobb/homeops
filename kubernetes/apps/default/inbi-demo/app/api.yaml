@@ -36,7 +36,7 @@ spec:
             capabilities:
               drop: ["ALL"]
         - name: migrate
-          image: ghcr.io/andrei-iacobb/inbi-fleet-migrator:55035df907367443de14aae5a39257fbc5cd4b89@sha256:26585c8e1e1122c705b26a17d67a46203871a6458c846ac4e37fb91641374207
+          image: ghcr.io/andrei-iacobb/inbi-fleet-migrator:demo-a6b2580483d6@sha256:6651e9c414d5f4521cea483855f1558e7aaaba056cccc507e51e0d81af13b3af
           env:
             - name: DATABASE_URL
               valueFrom:
@@ -81,7 +81,7 @@ spec:
             - name: tmp
               mountPath: /tmp
         - name: seed
-          image: ghcr.io/andrei-iacobb/inbi-fleet-api:55035df907367443de14aae5a39257fbc5cd4b89@sha256:5bf01fcfe3abfc1dec52e9b5fe633c42686ac0b6c42ad9703ecd009811a62966
+          image: ghcr.io/andrei-iacobb/inbi-fleet-api:demo-a6b2580483d6@sha256:fc365de28bf4e2f03fb77f762928b9ea705a69cc3b3eb6efd144b9ef97ccc8ee
           command: ["node", "dist/demo-seed.js"]
           envFrom:
             - secretRef:
@@ -97,6 +97,14 @@ spec:
               value: inbi-demo-tablet-01
             - name: DEMO_OFFICE_EMAIL
               value: presenter@demo.invalid
+            - name: S3_ENDPOINT
+              value: http://inbi-demo-minio:9000
+            - name: S3_BUCKET
+              value: inbi-demo-media
+            - name: S3_REGION
+              value: us-east-1
+            - name: S3_FORCE_PATH_STYLE
+              value: "true"
           resources:
             requests:
               cpu: 25m
@@ -109,7 +117,7 @@ spec:
               drop: ["ALL"]
       containers:
         - name: api
-          image: ghcr.io/andrei-iacobb/inbi-fleet-api:55035df907367443de14aae5a39257fbc5cd4b89@sha256:5bf01fcfe3abfc1dec52e9b5fe633c42686ac0b6c42ad9703ecd009811a62966
+          image: ghcr.io/andrei-iacobb/inbi-fleet-api:demo-a6b2580483d6@sha256:fc365de28bf4e2f03fb77f762928b9ea705a69cc3b3eb6efd144b9ef97ccc8ee
           envFrom:
             - secretRef:
                 name: inbi-demo-secret
