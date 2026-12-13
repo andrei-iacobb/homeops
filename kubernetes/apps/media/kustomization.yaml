@@ -15,6 +15,7 @@ resources:
   - ./radarr/ks.yaml
   - ./lidarr/ks.yaml
   - ./readarr/ks.yaml
+  - ./calibre-web/ks.yaml
   - ./bazarr/ks.yaml
   - ./prowlarr/ks.yaml
   - ./qbittorrent/ks.yaml
