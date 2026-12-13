@@ -81,7 +81,7 @@ spec:
             - name: tmp
               mountPath: /tmp
         - name: seed
-          image: ghcr.io/andrei-iacobb/inbi-fleet-api:demo-presenter-c81b9314f34b@sha256:fe2a6eea55a194faa533272ae6a4fc5ea26e740ee49918b00a786d0c3101566d
+          image: ghcr.io/andrei-iacobb/inbi-fleet-api:milekite-1797203726@sha256:268306a2f3b8c0f58f109faadc727e9f2f54ab1050319b1d737f0b960161f045
           command: ["node", "dist/demo-seed.js"]
           envFrom:
             - secretRef:
@@ -117,7 +117,7 @@ spec:
               drop: ["ALL"]
       containers:
         - name: api
-          image: ghcr.io/andrei-iacobb/inbi-fleet-api:demo-presenter-c81b9314f34b@sha256:fe2a6eea55a194faa533272ae6a4fc5ea26e740ee49918b00a786d0c3101566d
+          image: ghcr.io/andrei-iacobb/inbi-fleet-api:milekite-1797203726@sha256:268306a2f3b8c0f58f109faadc727e9f2f54ab1050319b1d737f0b960161f045
           envFrom:
             - secretRef:
                 name: inbi-demo-secret

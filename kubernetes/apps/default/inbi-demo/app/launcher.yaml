@@ -22,7 +22,7 @@ spec:
         - name: ghcr-pull-secret
       containers:
         - name: launcher
-          image: ghcr.io/andrei-iacobb/inbi-fleet-launcher:yardmile-313ced3ed26c@sha256:587271bb4890d1cebd3099c705cf460a1556daee811fa24c5697bf4d13525d77
+          image: ghcr.io/andrei-iacobb/inbi-fleet-launcher:milekite-0f368a5351c9@sha256:12f4e00332e94268c035e2601f975821ff9ec0f01dbcb9668f6b04b7c71c1fbe
           env:
             - name: DEMO_API_URL
               value: http://inbi-demo-api:4000

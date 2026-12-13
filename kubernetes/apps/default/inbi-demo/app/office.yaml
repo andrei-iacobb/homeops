@@ -22,7 +22,7 @@ spec:
         - name: ghcr-pull-secret
       containers:
         - name: office
-          image: ghcr.io/andrei-iacobb/inbi-fleet-office-demo:demo-a6b2580483d6@sha256:99815accfe800cd0b690f260ac40563f51bee09d82021e622df05de281a85947
+          image: ghcr.io/andrei-iacobb/inbi-fleet-office-demo:milekite-61702f50c409@sha256:23f6f759438fcfd0076ff6e91b5d94b26376cc36d3a58f06d2e2b10b7a03b5c4
           env:
             - name: TZ
               value: Europe/London
