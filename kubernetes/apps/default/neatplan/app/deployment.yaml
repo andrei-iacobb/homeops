@@ -41,14 +41,14 @@ spec:
         # Prisma migrations must land before the Next 16.3 app boots; the
         # migrator image's default CMD is `prisma migrate deploy`.
         - name: migrate
-          image: ghcr.io/andrei-iacobb/neatplan-migrator:1b9b49b-sec2@sha256:6ac0ac45f5ce6b1a6846ac064819c2c0b89acb160fe598dc989da53b8f853e28
+          image: ghcr.io/andrei-iacobb/neatplan-migrator:0045122@sha256:998f229b39fc2ce08274250d985cf195b390031d821cda91d0a831cc9dabd69d
           imagePullPolicy: Always
           envFrom:
             - secretRef:
                 name: neatplan-secret
       containers:
         - name: neatplan
-          image: ghcr.io/andrei-iacobb/neatplan:1b9b49b-sec2@sha256:e7577b8b745e5bf02ba7476fddfdff2b106d8a8623bc86f8199dd7d27b70aa86
+          image: ghcr.io/andrei-iacobb/neatplan:0045122@sha256:7fe40e65dc7522e7a6ae9556f440fa2c84540a73ce6f1de9ee41cc0efc220f3d
           imagePullPolicy: Always
           envFrom:
             - secretRef:
