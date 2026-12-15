@@ -48,7 +48,7 @@ spec:
                 name: neatplan-secret
       containers:
         - name: neatplan
-          image: ghcr.io/andrei-iacobb/neatplan:774e868@sha256:02d8eb588288f153da458cc997628b02b8fd7dc57859b83a35824c3d6c8e24c3
+          image: ghcr.io/andrei-iacobb/neatplan:226d292@sha256:91c295609121d999bfbcdd5970217541b7ee1353773b15a2ea05408e15ab164c
           imagePullPolicy: Always
           envFrom:
             - secretRef:
