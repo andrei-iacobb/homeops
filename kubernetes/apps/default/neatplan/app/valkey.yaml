@@ -1,0 +1,77 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: neatplan-valkey
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: neatplan-valkey
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: neatplan-valkey
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+      containers:
+        - name: valkey
+          image: docker.io/valkey/valkey:8.1-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              printf 'requirepass %s\n' "$VALKEYCLI_AUTH" | exec valkey-server - --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru
+          env:
+            - name: VALKEYCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: neatplan-cache
+                  key: VALKEY_AUTH
+          ports:
+            - name: redis
+              containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", "valkey-cli ping | grep -qx PONG"]
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: neatplan-valkey
+spec:
+  selector:
+    app.kubernetes.io/name: neatplan-valkey
+  ports:
+    - port: 6379
+      targetPort: redis
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: neatplan-valkey
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: neatplan-valkey
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: neatplan
+      ports:
+        - protocol: TCP
+          port: 6379
