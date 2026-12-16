@@ -1,0 +1,17 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: thinair-sandboxes
+spec:
+  dependsOn:
+    - name: agent-sandbox
+  interval: 1h
+  path: ./kubernetes/apps/thinair/sandboxes/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: thinair
+  wait: false

@@ -1,0 +1,13 @@
+---
+# Thin Air (Act 4): disposable Kata microVM sandboxes for agents, from
+# kubernetes-sigs/agent-sandbox. Agents ask with `thinair up`, which creates a
+# SandboxClaim against the warm pool; the controller hands over a pre-booted pod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: thinair
+
+resources:
+  - ./namespace.yaml
+  - ./network-policies.yaml
+  - ./controller/ks.yaml
+  - ./sandboxes/ks.yaml

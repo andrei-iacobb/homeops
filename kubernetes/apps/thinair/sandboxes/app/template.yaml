@@ -1,0 +1,63 @@
+---
+# A "dev" sandbox: the fleet's own T3 image (already on the node, so a warm
+# pod is ready in seconds) idling under Kata. Agents `thinair up`, then
+# `thinair sh <name>` / `thinair cp` to run untrusted builds, servers or tests
+# away from their own pod. Nothing secret is mounted; model calls go through
+# cliproxy, which holds the provider logins.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: dev
+spec:
+  networkPolicyManagement: Unmanaged # ../../network-policies.yaml (Cilium)
+  envVarsInjectionPolicy: Allowed
+  failedPodPolicy: Recreate
+  podTemplate:
+    metadata:
+      labels:
+        thinair.iacob.uk/template: dev
+    spec:
+      runtimeClassName: kata
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: sandbox
+          image: ghcr.io/andrei-iacobb/patched/t3code-docker:0.28.10-p20261128@sha256:6405f1145364aef53c306e370e358e41efde308124653ade1605fb56cf627d0b
+          command: ["sleep", "infinity"]
+          workingDir: /work
+          env:
+            - name: HOME
+              value: /work
+            - name: OPENAI_BASE_URL
+              value: http://cliproxy.code.svc.cluster.local:8317/v1
+            - name: ANTHROPIC_BASE_URL
+              value: http://cliproxy.code.svc.cluster.local:8317
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            # Kata pins the guest at the limit: keep it modest.
+            limits:
+              cpu: "4"
+              memory: 4Gi
+          volumeMounts:
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: work
+          emptyDir:
+            sizeLimit: 20Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: dev
+spec:
+  replicas: 1
+  sandboxTemplateRef:
+    name: dev
