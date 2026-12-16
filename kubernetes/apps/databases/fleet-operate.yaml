@@ -1,0 +1,17 @@
+---
+# Lets the fleet agents (code/fleet-kubectl) exec, restart, scale, run Jobs
+# and drive VolSync in this namespace. See kubernetes/apps/code/fleet-kubectl.yaml.
+# Only granted in namespaces that enforce Pod Security "baseline", so none of
+# these verbs can start a privileged or host-mounting pod.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fleet-operate
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fleet-operate
+subjects:
+  - kind: ServiceAccount
+    name: fleet-kubectl
+    namespace: code

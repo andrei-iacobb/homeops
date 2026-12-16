@@ -1,0 +1,42 @@
+---
+# The fleet agents (code/fleet-kubectl) may patch Flux objects so they can
+# reconcile (annotations) and suspend/resume (spec.suspend). Anything else -
+# a GitRepository URL, a Kustomization path or a HelmRelease's values - would
+# let them apply arbitrary manifests as Flux, i.e. cluster-admin. This policy
+# rejects any change by that account outside metadata.annotations/labels and
+# spec.suspend.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: fleet-flux-annotate-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups:
+          - source.toolkit.fluxcd.io
+          - kustomize.toolkit.fluxcd.io
+          - helm.toolkit.fluxcd.io
+          - notification.toolkit.fluxcd.io
+          - image.toolkit.fluxcd.io
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: ["*"]
+  matchConditions:
+    - name: fleet-only
+      expression: request.userInfo.username == "system:serviceaccount:code:fleet-kubectl"
+  validations:
+    - expression: >-
+        !has(object.spec) && !has(oldObject.spec) ||
+        (has(object.spec) && has(oldObject.spec) &&
+         object.spec.all(k, k == 'suspend' || (k in oldObject.spec && oldObject.spec[k] == object.spec[k])) &&
+         oldObject.spec.all(k, k == 'suspend' || k in object.spec))
+      message: The fleet may only change annotations, labels and spec.suspend on Flux objects.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: fleet-flux-annotate-only
+spec:
+  policyName: fleet-flux-annotate-only
+  validationActions: [Deny]

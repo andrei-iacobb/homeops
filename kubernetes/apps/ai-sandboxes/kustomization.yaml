@@ -8,5 +8,6 @@ components:
 
 resources:
   - ./namespace.yaml
+  - ./fleet-operate.yaml
   - ./network-policies.yaml
   - ./terminals/ks.yaml
