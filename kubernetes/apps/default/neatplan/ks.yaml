@@ -25,3 +25,64 @@ spec:
     namespace: flux-system
   targetNamespace: default
   wait: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: neatplan-release
+  namespace: default
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: neatplan-release
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["neatplan-images"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: neatplan-release
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: neatplan-release
+subjects:
+  - kind: ServiceAccount
+    name: neatplan-release
+    namespace: default
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: neatplan-release
+  namespace: default
+spec:
+  interval: 1m
+  url: oci://git.iacob.co.uk/andrei/neatplan-release
+  ref:
+    tag: production
+  secretRef:
+    name: git-iacob-pull-secret
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: neatplan-release
+  namespace: default
+spec:
+  interval: 10m
+  retryInterval: 1m
+  serviceAccountName: neatplan-release
+  path: ./
+  targetNamespace: default
+  prune: false
+  sourceRef:
+    kind: OCIRepository
+    name: neatplan-release
