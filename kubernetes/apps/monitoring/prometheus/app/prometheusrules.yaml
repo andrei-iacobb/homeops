@@ -342,3 +342,26 @@ spec:
           summary: VolSync backup {{ $labels.obj_namespace }}/{{ $labels.obj_name }} is
             behind
           description: Check the replication source and restic backup destination.
+
+    # ── Code fleet (T3 workers) ─────────────────────────────────
+    # A T3 client whose stored credentials go bad retries the token refresh and
+    # gets 401 every time, while the servers look healthy. That happened on
+    # 25 Nov-1 Dec and 7-16 Dec 2026 and went unnoticed for days. Backtested
+    # over 30 days, this rule fired on exactly those two stretches.
+    - name: code-fleet
+      rules:
+        - alert: CodeFleetClientLockedOut
+          expr: |
+            sum by (envoy_cluster_name) (
+              increase(envoy_cluster_upstream_rq{envoy_cluster_name=~"httproute/code/(alpha|beta|gamma)/rule/.*", envoy_response_code="401"}[24h])
+            ) >= 3
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "A T3 client keeps getting 401 from {{ $labels.envoy_cluster_name }}"
+            description: >-
+              {{ $value | humanize }} unauthorised requests in 24h. A client's stored
+              session is probably stale. Re-pair it with
+              `t3 auth pairing create --base-url https://<worker>.iacob.uk`
+              (see docs/plans/2026-12-15-thin-air-vm-fleet.md, Act 0 findings).
