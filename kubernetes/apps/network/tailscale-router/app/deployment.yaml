@@ -39,6 +39,10 @@ spec:
               value: "true"
             - name: TS_ACCEPT_DNS
               value: "false"
+            # Talos has no legacy iptables tables; without this the subnet SNAT
+            # is never installed and LAN replies are lost.
+            - name: TS_DEBUG_FIREWALL_MODE
+              value: nftables
             - name: TS_EXTRA_ARGS
               value: --login-server=https://headscale.iacob.uk
             - name: TS_AUTHKEY
