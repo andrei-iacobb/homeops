@@ -10,6 +10,9 @@
 #   thinair push <name> [dir]       copy a directory (default .) to /work/<basename>
 #   thinair extend <name> <ttl>     push the shutdown time out
 #   thinair down <name>             delete it now
+#   thinair up --pool android       Android 14 emulator (cold boot, 2-4 min)
+#   thinair adb <name> [port]       forward its adb to localhost:5555 and connect
+#   thinair screen <name> [port]    forward its noVNC view to localhost:6080
 #
 # Sandboxes get the public internet (80/443) and cliproxy, never the LAN or
 # cluster services, and hold no secrets. Installed into the fleet at
@@ -39,7 +42,7 @@ cmd=${1:-help}; shift || true
 case $cmd in
 up)
   name=""; ttl=24h
-  while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; *) name=$1; shift ;; esac; done
+  while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; --pool) POOL=$2; shift 2 ;; *) name=$1; shift ;; esac; done
   [ -z "$name" ] && name="ta-$(hostname | cut -d- -f1)-$(date +%m%d%H%M%S)"
   "${K[@]}" apply -f - >/dev/null <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
@@ -56,8 +59,12 @@ spec:
     shutdownTime: "$(ttl_to_time "$ttl")"
 EOF
   p=$(pod_of "$name")
+  if [ "$POOL" != dev ]; then
+    echo "booting $POOL in pod $p..." >&2
+    "${K[@]}" wait --for=condition=Ready "pod/$p" --timeout=8m >/dev/null
+  fi
   echo "$name"
-  echo "ready: pod $p (kata, expires in $ttl). thinair sh $name" >&2
+  echo "ready: pod $p ($POOL, expires in $ttl). thinair sh $name" >&2
   ;;
 ls)
   "${K[@]}" get sandboxclaims -o custom-columns='NAME:.metadata.name,OWNER:.metadata.labels.thinair\.iacob\.uk/owner,EXPIRES:.spec.lifecycle.shutdownTime,AGE:.metadata.creationTimestamp'
@@ -84,10 +91,20 @@ extend)
   "${K[@]}" patch sandboxclaim "$1" --type=merge -p "{\"spec\":{\"lifecycle\":{\"shutdownTime\":\"$(ttl_to_time "$2")\"}}}" >/dev/null
   echo "$1 now expires $(ttl_to_time "$2")"
   ;;
+adb)
+  name=$1 port=${2:-5555}; p=$(pod_of "$name")
+  "${K[@]}" port-forward "pod/$p" "$port:5555" >/dev/null 2>&1 &
+  sleep 2; adb connect "127.0.0.1:$port" && echo "adb -s 127.0.0.1:$port ... (port-forward pid $!, kill it when done)"
+  ;;
+screen)
+  name=$1 port=${2:-6080}; p=$(pod_of "$name")
+  echo "noVNC: http://127.0.0.1:$port  (Ctrl-C to stop)"
+  exec "${K[@]}" port-forward "pod/$p" "$port:6080"
+  ;;
 down)
   "${K[@]}" delete sandboxclaim "$1" --wait=false
   ;;
 *)
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
   ;;
 esac
