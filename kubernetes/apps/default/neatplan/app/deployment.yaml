@@ -38,22 +38,26 @@ spec:
       imagePullSecrets:
         - name: ghcr-pull-secret
       initContainers:
-        # Prisma migrations must land before the Next 16.3 app boots; the
+        # Prisma migrations must land before the Next.js pool boots; the
         # migrator image's default CMD is `prisma migrate deploy`.
         - name: migrate
-          image: ghcr.io/andrei-iacobb/neatplan-migrator:0045122@sha256:998f229b39fc2ce08274250d985cf195b390031d821cda91d0a831cc9dabd69d
+          image: ghcr.io/andrei-iacobb/neatplan-migrator:9a3b1a7a32466a5f031232b5546c9757a667bcfa@sha256:f9b4601c228df3b359b35ba9a50755c6913daf4f1a701d861d85ddbe31f6b7a8
           imagePullPolicy: Always
           envFrom:
             - secretRef:
                 name: neatplan-secret
       containers:
         - name: neatplan
-          image: ghcr.io/andrei-iacobb/neatplan:226d292@sha256:91c295609121d999bfbcdd5970217541b7ee1353773b15a2ea05408e15ab164c
+          image: ghcr.io/andrei-iacobb/neatplan-pool:1c8103e8c863ed478bfbe2b13d455d883b36bb28@sha256:20e0fc13a59dad3381294501e7c81e0fb2865fe4bd00f5dab45fdfd2936c054e
           imagePullPolicy: Always
           envFrom:
             - secretRef:
                 name: neatplan-secret
+            - secretRef:
+                name: neatplan-cache
           env:
+            - name: VALKEY_URL
+              value: redis://neatplan-valkey.default.svc.cluster.local:6379
             - name: NEATPLAN_DATA_DIR
               value: /app/data
             - name: VAPID_PUBLIC_KEY
@@ -82,7 +86,8 @@ spec:
               containerPort: 4040
               protocol: TCP
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: /healthz
               port: http
             initialDelaySeconds: 45
             periodSeconds: 10
@@ -92,7 +97,7 @@ spec:
             httpGet:
               path: /api/readyz
               port: http
-            initialDelaySeconds: 30
+            initialDelaySeconds: 3
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 6
