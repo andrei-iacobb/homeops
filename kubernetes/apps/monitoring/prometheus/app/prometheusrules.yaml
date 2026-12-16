@@ -365,3 +365,16 @@ spec:
               session is probably stale. Re-pair it with
               `t3 auth pairing create --base-url https://<worker>.iacob.uk`
               (see docs/plans/2026-12-15-thin-air-vm-fleet.md, Act 0 findings).
+
+        - alert: ThinAirWarmPoolEmpty
+          expr: |
+            thinair_warmpool_replicas_ready < thinair_warmpool_replicas_desired
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Thin Air pool {{ $labels.pool }} has had no warm sandbox for 15m"
+            description: >-
+              `thinair up` falls back to a cold boot or waits. Check
+              `kubectl -n thinair get sandboxwarmpool,pods` and the
+              agent-sandbox controller logs (node memory, Kata start failures).

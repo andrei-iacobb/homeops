@@ -142,6 +142,40 @@ spec:
         registry: ghcr.io
         repository: andrei-iacobb/patched/kube-state-metrics
         tag: v2.20.0-p20261128@sha256:0a1e58386f0ed4a8434358a8bbecc4afd1e9575b5ca0e3ac251e36d739ec782a
+      # Thin Air warm pool depth (ThinAirWarmPoolEmpty alert).
+      rbac:
+        extraRules:
+          - apiGroups: [extensions.agents.x-k8s.io]
+            resources: [sandboxwarmpools]
+            verbs: [list, watch]
+      customResourceState:
+        enabled: true
+        config:
+          kind: CustomResourceStateMetrics
+          spec:
+            resources:
+              - groupVersionKind:
+                  group: extensions.agents.x-k8s.io
+                  version: v1beta1
+                  kind: SandboxWarmPool
+                metricNamePrefix: thinair_warmpool
+                labelsFromPath:
+                  pool: [metadata, name]
+                  namespace: [metadata, namespace]
+                metrics:
+                  - name: replicas_desired
+                    help: Warm sandboxes the pool should hold
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [spec, replicas]
+                  - name: replicas_ready
+                    help: Warm sandboxes ready to hand out
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, readyReplicas]
+                        nilIsZero: true
     nodeExporter:
       enabled: true
     grafana:
