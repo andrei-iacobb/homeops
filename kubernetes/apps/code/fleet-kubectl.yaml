@@ -3,13 +3,21 @@
 # kubectl/flux/helm inside the worker instead of hopping to the Mac.
 # The workers do not mount this account. Each one holds a kubeconfig at
 # /home/t3/.kube/config (on its home PVC) built from the token below.
-# Scoped (Thin Air Act 1, Dec 2026): no longer cluster-admin. It gets the
-# built-in `view` role (everything except Secrets) plus `fleet-operator`
-# below: exec/logs/port-forward, restart/scale workloads, Flux reconcile and
-# suspend, VolSync and Jobs. It can't read Secrets, change RBAC or delete
-# cluster-scoped objects. For a one-off admin task, run it from the Mac.
+# Scoped (Thin Air Act 1, Dec 2026): no longer cluster-admin.
+#   Cluster-wide: the built-in `view` role (everything except Secrets), node/
+#   storage/CRD reads, pod logs, and Flux reconcile/suspend/resume
+#   (fleet-operator). The ValidatingAdmissionPolicy fleet-flux-annotate-only
+#   (kube-system) stops it changing anything else in a Flux object.
+#   Per namespace (fleet-operate, a RoleBinding in each namespace's
+#   fleet-operate.yaml): exec/attach/port-forward, delete pods, restart and
+#   scale workloads, Jobs, VolSync. Only bound where Pod Security "baseline" is
+#   enforced: ai, ai-sandboxes, code, databases, external-services, media.
+#   Not bound in kube-system, monitoring, network, default, flux-system,
+#   system-upgrade or openebs, which run privileged or host-mounting pods, so
+#   these verbs there would be root on the node.
+# It can't read Secrets, change RBAC or delete cluster-scoped objects. For an
+# admin task, run it from the Mac.
 # To cut access off, delete the Secret (the token dies with it).
-# Rollback: point fleet-kubectl-view's roleRef back at cluster-admin.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -36,24 +44,11 @@ rules:
   - apiGroups: [storage.k8s.io, apiextensions.k8s.io, metrics.k8s.io]
     resources: ["*"]
     verbs: [get, list, watch]
-  # Debugging.
-  - apiGroups: [""]
-    resources: [pods/exec, pods/attach, pods/portforward]
-    verbs: [get, create]
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get, list]
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [delete]
-  # Restart and scale workloads.
-  - apiGroups: [apps]
-    resources: [deployments, statefulsets, daemonsets, deployments/scale, statefulsets/scale]
-    verbs: [patch, update]
-  - apiGroups: [batch]
-    resources: [jobs]
-    verbs: [create, delete, patch]
-  # Flux: reconcile, suspend, resume.
+  # Flux: reconcile, suspend, resume (annotations and spec.suspend only;
+  # enforced by fleet-flux-annotate-only).
   - apiGroups:
       - source.toolkit.fluxcd.io
       - kustomize.toolkit.fluxcd.io
@@ -62,6 +57,26 @@ rules:
       - image.toolkit.fluxcd.io
     resources: ["*"]
     verbs: [get, list, watch, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fleet-operate
+rules:
+  # Debugging.
+  - apiGroups: [""]
+    resources: [pods/exec, pods/attach, pods/portforward]
+    verbs: [get, create]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  # Restart and scale workloads.
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, deployments/scale, statefulsets/scale]
+    verbs: [patch, update]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete, patch]
   # Backups.
   - apiGroups: [volsync.backube]
     resources: ["*"]

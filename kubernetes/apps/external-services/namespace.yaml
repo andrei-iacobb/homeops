@@ -4,4 +4,6 @@ kind: Namespace
 metadata:
   name: external-services
   labels:
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/enforce-version: latest
     kustomize.toolkit.fluxcd.io/prune: disabled
