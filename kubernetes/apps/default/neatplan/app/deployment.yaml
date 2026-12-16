@@ -33,22 +33,20 @@ spec:
         runAsGroup: 1001
         fsGroup: 1001
         fsGroupChangePolicy: OnRootMismatch
-      # ghcr.io/andrei-iacobb/neatplan is private; without this the pod only ran
-      # while the image sat in the node cache.
       imagePullSecrets:
-        - name: ghcr-pull-secret
+        - name: git-iacob-pull-secret
       initContainers:
         # Prisma migrations must land before the Next.js pool boots; the
         # migrator image's default CMD is `prisma migrate deploy`.
         - name: migrate
-          image: ghcr.io/andrei-iacobb/neatplan-migrator:9a3b1a7a32466a5f031232b5546c9757a667bcfa@sha256:f9b4601c228df3b359b35ba9a50755c6913daf4f1a701d861d85ddbe31f6b7a8
+          image: ${NEATPLAN_MIGRATOR}
           imagePullPolicy: Always
           envFrom:
             - secretRef:
                 name: neatplan-secret
       containers:
         - name: neatplan
-          image: ghcr.io/andrei-iacobb/neatplan-pool:1c8103e8c863ed478bfbe2b13d455d883b36bb28@sha256:20e0fc13a59dad3381294501e7c81e0fb2865fe4bd00f5dab45fdfd2936c054e
+          image: ${NEATPLAN_POOL}
           imagePullPolicy: Always
           envFrom:
             - secretRef:
