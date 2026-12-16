@@ -89,7 +89,8 @@ spec:
                 memory: 2Gi
               limits:
                 cpu: "8"
-                memory: 24Gi
+                # Kata sizes the guest from limits and pins it: 30d peak was 4.5 GiB.
+                memory: 10Gi
           # Desktop for the agents and for Andrei to watch: XFCE + Chromium,
           # streamed by Selkies on :3000, shown at https://gamma-desktop.iacob.uk
           # (Authentik). Agents drive it with agent-desktop via `adx`; setup and
@@ -121,6 +122,10 @@ spec:
                 memory: 3Gi
                 ephemeral-storage: 3Gi
     defaultPodOptions:
+      # Thin Air Act 2 canary (16 Dec 2026): gamma runs in a Kata microVM.
+      # Rollback = delete this line. Soak review 23 Dec; virtiofs costs ~0.3s
+      # git status and ~8x slower fsync-heavy sqlite vs beta (plain pod).
+      runtimeClassName: kata
       terminationGracePeriodSeconds: 30
     service:
       app:
