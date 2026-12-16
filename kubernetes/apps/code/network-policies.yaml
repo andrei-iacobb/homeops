@@ -105,3 +105,22 @@ spec:
         - ports:
             - port: "3000"
               protocol: TCP
+---
+# Thin Air sandboxes (namespace thinair) reach cliproxy for model calls.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: cliproxy-thinair
+  namespace: code
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: cliproxy
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: thinair
+      toPorts:
+        - ports:
+            - port: "8317"
+              protocol: TCP

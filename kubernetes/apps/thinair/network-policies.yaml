@@ -1,0 +1,51 @@
+---
+# Thin Air sandboxes run untrusted code. Same fence as ai-sandboxes:
+# - in: only the fleet (code namespace) and the host (kubelet probes,
+#   exec/port-forward go through the kubelet, not the pod network)
+# - out: DNS, cliproxy (model calls; logins never enter a sandbox) and the
+#   public internet on 80/443 - no cluster services, no LAN, no metadata.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: sandboxes
+  namespace: thinair
+spec:
+  endpointSelector: {}
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: code
+    - fromEntities:
+        - host
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: ANY
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: code
+            app.kubernetes.io/name: cliproxy
+      toPorts:
+        - ports:
+            - port: "8317"
+              protocol: TCP
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 10.0.0.0/8
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+            - 100.64.0.0/10
+            - 169.254.0.0/16
+            - 127.0.0.0/8
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP
+            - port: "80"
+              protocol: TCP

@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# thinair - disposable Kata microVM sandboxes for agents (homeops Act 4).
+# A sandbox is a SandboxClaim on the `dev` warm pool in namespace thinair:
+# a pre-booted pod is handed over in seconds and deleted at its shutdown time.
+#
+#   thinair up [name] [--ttl 24h]   claim a sandbox (prints its name)
+#   thinair ls                      list your sandboxes and when they expire
+#   thinair sh <name> [cmd...]      shell (or run a command) inside it
+#   thinair cp <src> <dst>          copy files; prefix sandbox paths with name:
+#   thinair push <name> [dir]       copy a directory (default .) to /work/<basename>
+#   thinair extend <name> <ttl>     push the shutdown time out
+#   thinair down <name>             delete it now
+#
+# Sandboxes get the public internet (80/443) and cliproxy, never the LAN or
+# cluster services, and hold no secrets. Installed into the fleet at
+# ~/.local/bin/thinair; source of truth is homeops scripts/thinair.
+set -euo pipefail
+NS=thinair
+POOL=${THINAIR_POOL:-dev}
+K=(kubectl -n "$NS")
+
+ttl_to_time() { # 24h | 90m | 2d -> RFC3339 UTC
+  local t=$1 n=${1%[smhd]} u=${1: -1} s
+  case $u in s) s=$n ;; m) s=$((n * 60)) ;; h) s=$((n * 3600)) ;; d) s=$((n * 86400)) ;; *) echo "bad ttl: $t" >&2; exit 2 ;; esac
+  date -u -d "@$(($(date +%s) + s))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$(($(date +%s) + s))" +%Y-%m-%dT%H:%M:%SZ
+}
+
+pod_of() { # claim name -> running pod (the claimed Sandbox's pod has its name)
+  local i p
+  for i in $(seq 1 90); do
+    p=$("${K[@]}" get sandboxclaim "$1" -o jsonpath='{.status.sandbox.name}' 2>/dev/null || true)
+    if [ -n "$p" ] && [ "$("${K[@]}" get pod "$p" -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ]; then echo "$p"; return; fi
+    sleep 2
+  done
+  echo "sandbox $1 has no running pod" >&2; exit 1
+}
+
+cmd=${1:-help}; shift || true
+case $cmd in
+up)
+  name=""; ttl=24h
+  while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; *) name=$1; shift ;; esac; done
+  [ -z "$name" ] && name="ta-$(hostname | cut -d- -f1)-$(date +%m%d%H%M%S)"
+  "${K[@]}" apply -f - >/dev/null <<EOF
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata:
+  name: $name
+  labels:
+    thinair.iacob.uk/owner: "$(hostname)"
+spec:
+  warmPoolRef:
+    name: $POOL
+  lifecycle:
+    shutdownPolicy: Delete
+    shutdownTime: "$(ttl_to_time "$ttl")"
+EOF
+  p=$(pod_of "$name")
+  echo "$name"
+  echo "ready: pod $p (kata, expires in $ttl). thinair sh $name" >&2
+  ;;
+ls)
+  "${K[@]}" get sandboxclaims -o custom-columns='NAME:.metadata.name,OWNER:.metadata.labels.thinair\.iacob\.uk/owner,EXPIRES:.spec.lifecycle.shutdownTime,AGE:.metadata.creationTimestamp'
+  ;;
+sh)
+  name=$1; shift; p=$(pod_of "$name")
+  if [ $# -eq 0 ]; then exec "${K[@]}" exec -it "$p" -- bash -l; else exec "${K[@]}" exec -i "$p" -- bash -lc "$*"; fi
+  ;;
+cp)
+  src=$1 dst=$2
+  for v in src dst; do
+    val=${!v}
+    if [[ $val == *:* && $val != /* ]]; then p=$(pod_of "${val%%:*}"); printf -v "$v" '%s/%s:%s' "$NS" "$p" "${val#*:}"; fi
+  done
+  exec kubectl cp "$src" "$dst"
+  ;;
+push)
+  name=$1 dir=${2:-.}; p=$(pod_of "$name"); base=$(basename "$(cd "$dir" && pwd)")
+  tar -C "$dir" --exclude=node_modules --exclude=.git/objects/pack/tmp_* -czf - . |
+    "${K[@]}" exec -i "$p" -- bash -c "mkdir -p /work/$base && tar -C /work/$base -xzf -"
+  echo "/work/$base"
+  ;;
+extend)
+  "${K[@]}" patch sandboxclaim "$1" --type=merge -p "{\"spec\":{\"lifecycle\":{\"shutdownTime\":\"$(ttl_to_time "$2")\"}}}" >/dev/null
+  echo "$1 now expires $(ttl_to_time "$2")"
+  ;;
+down)
+  "${K[@]}" delete sandboxclaim "$1" --wait=false
+  ;;
+*)
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  ;;
+esac

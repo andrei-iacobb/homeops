@@ -1,0 +1,17 @@
+---
+# Vendored release manifest (CRDs + controller in agent-sandbox-system).
+# Upgrade: replace agent-sandbox-vX.Y.Z.yaml with the new release's
+# sandbox-with-extensions.yaml. No postBuild: the CRDs are taken verbatim.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: agent-sandbox
+spec:
+  interval: 1h
+  path: ./kubernetes/apps/thinair/controller/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  wait: true
