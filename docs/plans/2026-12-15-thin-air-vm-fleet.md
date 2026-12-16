@@ -403,3 +403,20 @@ The poster version is the "Operation Thin Air" artifact. These are the engineeri
 - **Fix:** re-pair from the Mac. Revoke the stale desktop sessions only *after* the new pairing works. Update the desktop nightly; it is 3 builds behind the servers' CLI (0.1.14).
 - **`--ttl` works:** `t3 auth session issue --ttl 90d` gave `expiresAt` +90d. Use it for bot clients with minimal scopes. The `t3-dev-harness` bot sessions expire on **26 Dec**, and beta's mcp-client session on **24 Dec**.
 - **Alert:** "only 401s from a client for more than 1h" on the fleet routes would have caught this on 7 Dec instead of 15 Dec.
+
+## Progress log (16 Dec, executed)
+
+| Act | Status | What happened |
+|---|---|---|
+| 0 Wake up | ✅ | Fleet re-paired; old sessions revoked; `CodeFleetClientLockedOut` alert (#1519). No bot tokens: t3-dev-harness script is gone. |
+| 1 Floor | ✅ mostly | Backups 31/31 (#1521: privileged movers), restore drill OK, fleet-kubectl de-admined, etcd snapshot. ZFS VM-Pool zvols thin-provisioned (`refreservation=none`): real use 51%. Node disk 86%: the rest is user data (alpha scratch, libertosFixesArtifacts, syncthing, Prometheus) - needs a decision or a disk grow. VM 109 kept (ran 10 Dec). |
+| 2 Kata | ✅ | Schematic 2ed2e479 (qemu-guest-agent + kata-containers 4.3.1) on v1.14.8, VM 106 snapshot `pre-kata-20261216` (#1524). RuntimeClasses `kata`, `kata-qemu`. No MTU or socketLB change needed (already set; 1500 works). gamma on Kata canary (#1525): limit 24→10 GiB. Cost vs beta: git status ~0.3 s vs 0.01 s, fsync-heavy sqlite ~8x slower (virtiofs). Soak review scheduled 23 Dec. |
+| 3 Vault | ◐ | cliproxy already does fill-first + quota project switching. Sandboxes reach models only through cliproxy and hold no secrets. Not done: per-sandbox scoped keys, fleet default-deny egress (risky for agents; needs an allowlist pass). |
+| 4 Thin Air | ✅ | agent-sandbox v1.0.14, `dev` Kata template + warm pool of 1, Cilium fence, fleet RBAC, `scripts/thinair` CLI on all workers + agent docs (#1526). Claim in 2 s. |
+| 5 Emulators | ✅ admin-only | On-demand Android 14 (`thinair up --pool android`, ~3.5 min cold) in `thinair-android` (#1527, #1528). The android-device-sandbox security hold stands, so the fleet cannot claim it. |
+| 6 Ghost devbox | ⏸ | Devbox is live (22 containers, T3 env, Samba/NFS, Tailscale subnet router for 192.168.1.0/24 + 20.0/24). Build cache pruned 97%→91%. Migration list: inbi-agent41-45 pg+minio, neatplan dev/ui/probe/pilot, cc-demo-pg (LAN 55488), vma-dev-pr125-pg, sol-inkscape, devbox-apps-envoy, host PG18 (visitor_management*, chassissign_walkthrough, inbi, neatplan, migfix_validate), Samba `code` share, NFS, Tailscale router. 14-day off clock starts only after these move. |
+| 7 Tournament | ✅ | `tournament` skill on the fleet (N≤3, CI judge, thinair sandboxes). |
+| 8 Never sleeps | ◐ | Daily 07:45 digest scheduled in T3. Quota-aware queue: cliproxy failover exists; auto-resume at reset not built. |
+| 9 | — | Separate project. |
+
+Known gap: `fleet-operator` grants pods/exec cluster-wide, which includes privileged system pods (e.g. Cilium) - effectively node root. Narrow it to app namespaces when convenient.
