@@ -1,9 +1,0 @@
----
-# Admin-only Android emulators (Act 5), see ./emulators/app/android.yaml.
-apiVersion: kustomize.config.k8s.io/v1beta1
-kind: Kustomization
-namespace: thinair-android
-resources:
-  - ./namespace.yaml
-  - ./network-policies.yaml
-  - ./emulators/ks.yaml
