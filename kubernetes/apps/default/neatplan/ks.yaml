@@ -4,6 +4,8 @@ kind: Kustomization
 metadata:
   name: neatplan
 spec:
+  dependsOn:
+    - name: neatplan-release
   interval: 1h
   path: ./kubernetes/apps/default/neatplan/app
   postBuild:
@@ -14,6 +16,8 @@ spec:
       MOVER_UID: "1001"
       MOVER_GID: "1001"
     substituteFrom:
+      - name: neatplan-images
+        kind: ConfigMap
       - name: cluster-secrets
         kind: Secret
       - name: volsync-secret
@@ -86,3 +90,13 @@ spec:
   sourceRef:
     kind: OCIRepository
     name: neatplan-release
+
+---
+# Bootstrap once. Only the scoped release reconciler writes the image data.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: neatplan-images
+  namespace: default
+  annotations:
+    kustomize.toolkit.fluxcd.io/ssa: IfNotPresent
