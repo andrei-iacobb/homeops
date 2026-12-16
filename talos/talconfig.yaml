@@ -23,7 +23,8 @@ nodes:
     installDisk: "/dev/vda"
     machineSpec:
       secureboot: false
-    talosImageURL: factory.talos.dev/installer/ce4c980550dd2ab1b17bbf2b08801c7eb59418eafe8f279833297925d67c7515
+    # Schematic: siderolabs/qemu-guest-agent + siderolabs/kata-containers (Thin Air Act 2, 16 Dec 2026)
+    talosImageURL: factory.talos.dev/installer/2ed2e4794ba4c5fff3e18307516a15accd3c0d992408c0c9522d2d457a79429f
     controlPlane: true
     networkInterfaces:
       - interface: "ens18"
