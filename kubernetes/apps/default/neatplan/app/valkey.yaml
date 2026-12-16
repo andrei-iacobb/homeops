@@ -26,9 +26,9 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
-              printf 'requirepass %s\n' "$VALKEYCLI_AUTH" | exec valkey-server - --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru
+              printf 'requirepass %s\n' "$REDISCLI_AUTH" | exec valkey-server - --save "" --appendonly no --maxmemory 128mb --maxmemory-policy allkeys-lru
           env:
-            - name: VALKEYCLI_AUTH
+            - name: REDISCLI_AUTH
               valueFrom:
                 secretKeyRef:
                   name: neatplan-cache
