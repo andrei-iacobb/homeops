@@ -3,9 +3,13 @@
 # kubectl/flux/helm inside the worker instead of hopping to the Mac.
 # The workers do not mount this account. Each one holds a kubeconfig at
 # /home/t3/.kube/config (on its home PVC) built from the token below.
-# This is cluster-admin: anything running on a worker can read and change
-# everything in the cluster. To cut it off, delete the Secret (the token dies
-# with it); to narrow it, point the binding at `view` or a custom role.
+# Scoped (Thin Air Act 1, Dec 2026): no longer cluster-admin. It gets the
+# built-in `view` role (everything except Secrets) plus `fleet-operator`
+# below: exec/logs/port-forward, restart/scale workloads, Flux reconcile and
+# suspend, VolSync and Jobs. It can't read Secrets, change RBAC or delete
+# cluster-scoped objects. For a one-off admin task, run it from the Mac.
+# To cut access off, delete the Secret (the token dies with it).
+# Rollback: point fleet-kubectl-view's roleRef back at cluster-admin.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -21,13 +25,69 @@ metadata:
 type: kubernetes.io/service-account-token
 ---
 apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: fleet-operator
+rules:
+  # Cluster-scoped read that `view` leaves out.
+  - apiGroups: [""]
+    resources: [nodes, namespaces, persistentvolumes]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io, apiextensions.k8s.io, metrics.k8s.io]
+    resources: ["*"]
+    verbs: [get, list, watch]
+  # Debugging.
+  - apiGroups: [""]
+    resources: [pods/exec, pods/attach, pods/portforward]
+    verbs: [get, create]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [delete]
+  # Restart and scale workloads.
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets, deployments/scale, statefulsets/scale]
+    verbs: [patch, update]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete, patch]
+  # Flux: reconcile, suspend, resume.
+  - apiGroups:
+      - source.toolkit.fluxcd.io
+      - kustomize.toolkit.fluxcd.io
+      - helm.toolkit.fluxcd.io
+      - notification.toolkit.fluxcd.io
+      - image.toolkit.fluxcd.io
+    resources: ["*"]
+    verbs: [get, list, watch, patch]
+  # Backups.
+  - apiGroups: [volsync.backube]
+    resources: ["*"]
+    verbs: [get, list, watch, create, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: fleet-kubectl
+  name: fleet-kubectl-view
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: cluster-admin
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: fleet-kubectl
+    namespace: code
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: fleet-kubectl-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: fleet-operator
 subjects:
   - kind: ServiceAccount
     name: fleet-kubectl
