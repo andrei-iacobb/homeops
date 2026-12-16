@@ -1,0 +1,73 @@
+---
+# Headscale subnet router (replaces devbox-router, 16 Dec 2026). Gives tailnet
+# clients (Mac, iPhone, laptop033) the home LAN. Joins headscale.iacob.uk with a
+# one-time pre-auth key; after that the node identity lives in the Secret
+# tailscale-router-state, so restarts keep the same node. Routes are approved in
+# headscale: `headscale nodes approve-routes -i <id> -r 192.168.1.0/24`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tailscale-router
+  labels:
+    app.kubernetes.io/name: tailscale-router
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tailscale-router
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tailscale-router
+    spec:
+      serviceAccountName: tailscale-router
+      containers:
+        - name: tailscale
+          image: ghcr.io/tailscale/tailscale:v1.106.6
+          env:
+            - name: TS_KUBE_SECRET
+              value: tailscale-router-state
+            - name: TS_USERSPACE
+              value: "false"
+            - name: TS_HOSTNAME
+              value: cluster-router
+            - name: TS_ROUTES
+              value: 192.168.1.0/24,192.168.20.0/24
+            - name: TS_AUTH_ONCE
+              value: "true"
+            - name: TS_ACCEPT_DNS
+              value: "false"
+            - name: TS_EXTRA_ARGS
+              value: --login-server=https://headscale.iacob.uk
+            - name: TS_AUTHKEY
+              valueFrom:
+                secretKeyRef:
+                  name: tailscale-router-secret
+                  key: TS_AUTHKEY
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN", "NET_RAW"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: tun
+              mountPath: /dev/net/tun
+      volumes:
+        - name: tun
+          hostPath:
+            path: /dev/net/tun
+            type: CharDevice
