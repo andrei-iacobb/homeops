@@ -1,6 +1,6 @@
 # Repo-standard reproducible build for the BayWatch UI.
 # (The live image was pushed with `ko`; this Dockerfile is the docker-equivalent.)
-FROM golang:1.27.5-alpine@sha256:e721a25341dede69b3663852da9a94e5e0fba7441ec4408b562b50aff5a41523 AS build
+FROM golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
