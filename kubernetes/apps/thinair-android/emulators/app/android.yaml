@@ -4,15 +4,18 @@
 # this one only exists while claimed: the warm pool is 0 and a claim cold-boots
 # (~2-4 min). `thinair up --pool android`, then `thinair adb <name>` forwards
 # adb to localhost:5555 and `thinair screen <name>` the noVNC view to :6080.
-# Privileged (QEMU needs /dev/kvm), so it is runc, not kata; the app under
-# test still runs inside the emulator's own VM, behind the thinair fence.
+# Privileged (QEMU needs /dev/kvm), so it is runc, not kata. Namespace
+# thinair-android has NO fleet RBAC: the android-device-sandbox security hold
+# (no agent-creatable privileged pods until an admission review) stands, so
+# only the admin kubeconfig on the Mac can claim one. Claims cannot inject env.
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
 metadata:
   name: android
 spec:
   networkPolicyManagement: Unmanaged
-  envVarsInjectionPolicy: Allowed
+  envVarsInjectionPolicy: Disallowed
+  volumeClaimTemplatesPolicy: Disallowed
   failedPodPolicy: Recreate
   podTemplate:
     metadata:

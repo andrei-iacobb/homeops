@@ -1,0 +1,18 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: thinair-android
+spec:
+  dependsOn:
+    - name: agent-sandbox
+      namespace: thinair
+  interval: 1h
+  path: ./kubernetes/apps/thinair-android/emulators/app
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: thinair-android
+  wait: false
