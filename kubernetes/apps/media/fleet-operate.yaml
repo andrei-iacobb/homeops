@@ -12,7 +12,6 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: fleet-operate
-  namespace: media
 subjects:
   - kind: ServiceAccount
     name: fleet-kubectl
