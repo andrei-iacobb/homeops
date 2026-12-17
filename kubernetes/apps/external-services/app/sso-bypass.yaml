@@ -14,12 +14,6 @@ spec:
       name: openclaw
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
-      name: devbox-apps
-    - group: gateway.networking.k8s.io
-      kind: HTTPRoute
       name: delta
-    - group: gateway.networking.k8s.io
-      kind: HTTPRoute
-      name: devbox
   authorization:
     defaultAction: Allow
