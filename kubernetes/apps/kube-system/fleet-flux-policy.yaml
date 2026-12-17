@@ -40,3 +40,58 @@ metadata:
 spec:
   policyName: fleet-flux-annotate-only
   validationActions: [Deny]
+---
+# Same account, workloads: in its namespaces the fleet may restart and scale
+# Deployments/StatefulSets but not change what their pods run or mount, and
+# its Jobs may not run as another ServiceAccount or mount any Secret. Without
+# this, a Job or an edited pod template could mount `cluster-secrets` (copied
+# into every namespace by the sops component) or borrow a stronger
+# ServiceAccount.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: fleet-workload-guard
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: ["*"]
+        operations: [UPDATE]
+        resources: [deployments, statefulsets]
+      - apiGroups: [batch]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [jobs]
+  matchConditions:
+    - name: fleet-only
+      expression: request.userInfo.username == "system:serviceaccount:code:fleet-kubectl"
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: ctrs
+      expression: >-
+        object.spec.template.spec.containers +
+        (has(object.spec.template.spec.initContainers) ? object.spec.template.spec.initContainers : [])
+  validations:
+    - expression: >-
+        request.resource.group != 'apps' ||
+        (object.spec.template.spec == oldObject.spec.template.spec &&
+         object.spec.selector == oldObject.spec.selector)
+      message: The fleet may scale or restart workloads, not change their pod spec.
+    - expression: >-
+        request.resource.group != 'batch' ||
+        ((!has(variables.pod.serviceAccountName) || variables.pod.serviceAccountName == 'default') &&
+         (!has(variables.pod.volumes) || variables.pod.volumes.all(v, !has(v.secret) && !has(v.projected))) &&
+         variables.ctrs.all(c,
+           (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef))) &&
+           (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef)))))
+      message: Fleet Jobs must run as the default ServiceAccount and mount no Secrets.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: fleet-workload-guard
+spec:
+  policyName: fleet-workload-guard
+  validationActions: [Deny]
