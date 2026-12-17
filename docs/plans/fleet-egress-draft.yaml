@@ -1,0 +1,44 @@
+# DRAFT - not applied (not in any kustomization). Thin Air Act 3, fleet egress.
+# Shape: internet stays open; the LAN and cluster services become an allowlist.
+# Built from 2h of 5-min conntrack samples on 17 Dec (~/x/claude/thinair/
+# fleet-flows-20261217.txt), which only caught DNS and cliproxy - snapshots miss
+# short flows, so the LAN list below is a guess to be replaced by Hubble data
+# before this is ever enforced.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: fleet-egress
+  namespace: code
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/instance
+        operator: In
+        values: [alpha, beta, gamma]
+  egress:
+    # Internet (git, registries, model APIs, docs).
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16]
+    # Cluster DNS and API server.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts: [{ports: [{port: "53", protocol: ANY}]}]
+    - toEntities: [kube-apiserver]
+    # Observed: cliproxy.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: code
+    # Internal *.iacob.uk routes go through the envoy gateways.
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: network
+    # Thin Air sandboxes (exec goes via the API, but `thinair` port-forwards).
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: thinair
+    # GUESS - homelab hosts the agents manage; confirm with Hubble first:
+    # Proxmox 192.168.1.100/.101, TrueNAS .67, Hermes .73, router .1.
+    - toCIDR: [192.168.1.100/32, 192.168.1.101/32, 192.168.1.67/32, 192.168.1.73/32, 192.168.1.1/32]
