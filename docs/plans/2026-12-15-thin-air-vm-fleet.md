@@ -420,3 +420,7 @@ The poster version is the "Operation Thin Air" artifact. These are the engineeri
 | 9 | — | Separate project. |
 
 Known gap: `fleet-operator` grants pods/exec cluster-wide, which includes privileged system pods (e.g. Cilium) - effectively node root. Narrow it to app namespaces when convenient.
+
+### 17 Dec follow-ups
+- **NAS full:** TrueNAS `sexy-pool` reached 96%, and the beta, atm10, minecraft-bedrock and Forgejo backups failed overnight. Part of the cause was Act 1 re-enabling the Forgejo and calibre-web backups. With the user's OK, deleted the orphaned MinIO prefixes `volsync/{ollama,informate,jellyfin}` (67 GB). The pool went to 87%, the failed backups were re-run, and all ReplicationSources are Successful. Not approved yet: older vm-archive dumps (109/110 from 1 Aug, about 72 GB) and the other volsync prefixes that have no ReplicationSource. Nothing alerts on this pool yet.
+- **Fleet guard (#1553):** `cluster-secrets` (including a Proxmox root@pam token) is in every namespace, and `ai-sandboxes/terminals-operator` has cluster-wide pod and secret access. VAP `fleet-workload-guard`: the fleet may only scale or restart workloads, and its Jobs must use the default SA and mount no Secrets. Fleet binding dropped from ai-sandboxes. `default` stays closed to the fleet until forgejo-runner (privileged) moves out of it.
