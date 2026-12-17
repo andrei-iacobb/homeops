@@ -205,7 +205,7 @@ spec:
         runAsGroup: 0
         fsGroup: 1000
         seccompProfile:
-          type: Unconfined
+          type: RuntimeDefault
     service:
       app:
         ports:
