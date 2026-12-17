@@ -1,8 +1,8 @@
 ---
 # See kubernetes/apps/default/sso-bypass.yaml. OpenClaw nodes and apps talk to
-# the gateway over websockets with their own token. The devbox preview apps
-# (NeatPlan) have their own login and serve tablets that cannot do Authentik.
-# delta and devbox (T3 Code servers) authenticate with T3 pairing.
+# the gateway over websockets with their own token. delta (T3 Code server)
+# authenticates with T3 pairing. devbox and devbox-apps were removed with
+# VM 102 on 17 Dec 2026 (archive on the NAS vm-archive).
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
 metadata:
