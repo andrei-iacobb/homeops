@@ -5,4 +5,5 @@ resources:
   - ./terminal-crd.yaml
   - ./helmrelease.yaml
   - ./ocirepository.yaml
+  - ./pvc.yaml
   - ./secret.sops.yaml

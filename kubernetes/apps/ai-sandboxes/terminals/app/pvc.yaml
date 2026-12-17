@@ -1,0 +1,15 @@
+---
+# The orchestrator keeps its templates in SQLite at /app/data/terminals.db.
+# Without a volume every pod restart wiped them, and chats bound to a
+# template then failed with "Template not found".
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: terminals-orchestrator-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: openebs-hostpath
+  resources:
+    requests:
+      storage: 1Gi
