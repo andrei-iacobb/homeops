@@ -1,0 +1,12 @@
+---
+# Thin Air model gateway (Act 3, "secret-injecting egress gateway"). Sandboxes
+# call it with a placeholder token; it adds the real sandbox-tier cliproxy key
+# and forwards to cliproxy. The key never enters a sandbox, so it can't be
+# exfiltrated; revoke it by removing it from cliproxy's api-keys.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: thinair-gw
+resources:
+  - ./namespace.yaml
+  - ./network-policies.yaml
+  - ./app/ks.yaml
