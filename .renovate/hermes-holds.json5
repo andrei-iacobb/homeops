@@ -25,5 +25,12 @@
       matchNewValue: "9.0.0",
       enabled: false,
     },
+    {
+      description: ["2026-12-17 media/calibre-web: 5.33.2 fails to start (CreateContainerError: no command specified); Helm upgrade times out and rolls back. Third time proposed. Pinned back to 0.6.27, reverting 79c03861."],
+      matchDatasources: ["docker"],
+      matchPackageNames: ["lscr.io/linuxserver/calibre-web"],
+      matchNewValue: "5.33.2",
+      enabled: false,
+    },
   ],
 }
