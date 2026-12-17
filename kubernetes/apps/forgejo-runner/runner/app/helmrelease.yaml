@@ -23,6 +23,11 @@ spec:
               - |
                 set -e
                 # Register on first boot (config.yml present after register)
+                # Restore the runner's identity from the secret if the volume is new.
+                if [ ! -s /data/.runner ] && [ -n "${RUNNER_FILE:-}" ]; then
+                  printf '%s' "$RUNNER_FILE" > /data/.runner
+                fi
+                unset RUNNER_FILE
                 if [ ! -s /data/.runner ]; then
                   echo "registering runner..."
                   forgejo-runner register \

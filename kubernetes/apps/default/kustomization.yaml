@@ -31,7 +31,6 @@ resources:
   - ./ring-recorder/ks.yaml
   - ./slate/ks.yaml
   - ./spill/ks.yaml
-  - ./forgejo-runner/ks.yaml
   # forgejo-runner-buildkit parked 2026-11-27: its BuildKit cache on openebs-hostpath
   # pushed the single node into DiskPressure. Re-enable only with state off the node.
   # - ./forgejo-runner-buildkit/ks.yaml

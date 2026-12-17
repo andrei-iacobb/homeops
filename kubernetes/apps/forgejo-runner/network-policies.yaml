@@ -1,0 +1,12 @@
+---
+# dind listens on tcp/2375 without TLS (anyone reaching it gets privileged
+# containers), so nothing may connect in. Egress stays open for CI.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: deny-ingress
+  namespace: forgejo-runner
+spec:
+  endpointSelector: {}
+  ingress:
+    - {}
