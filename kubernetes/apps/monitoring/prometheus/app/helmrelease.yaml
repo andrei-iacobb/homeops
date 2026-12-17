@@ -148,6 +148,9 @@ spec:
           - apiGroups: [extensions.agents.x-k8s.io]
             resources: [sandboxwarmpools]
             verbs: [list, watch]
+          - apiGroups: [volsync.backube]
+            resources: [replicationsources]
+            verbs: [list, watch]
       customResourceState:
         enabled: true
         config:
@@ -176,6 +179,31 @@ spec:
                       gauge:
                         path: [status, readyReplicas]
                         nilIsZero: true
+              # VolSync backup age (VolSyncBackupStale). volsync's own
+              # out_of_sync metric stayed 0 while movers failed on 16-17 Dec.
+              - groupVersionKind:
+                  group: volsync.backube
+                  version: v1alpha1
+                  kind: ReplicationSource
+                metricNamePrefix: volsync_source
+                labelsFromPath:
+                  name: [metadata, name]
+                  namespace: [metadata, namespace]
+                metrics:
+                  - name: last_sync_timestamp_seconds
+                    help: Last successful sync time
+                    each:
+                      type: Gauge
+                      gauge:
+                        path: [status, lastSyncTime]
+                  - name: last_result
+                    help: Latest mover result
+                    each:
+                      type: StateSet
+                      stateSet:
+                        labelName: result
+                        path: [status, latestMoverStatus, result]
+                        list: [Successful, Failed]
     nodeExporter:
       enabled: true
     grafana:

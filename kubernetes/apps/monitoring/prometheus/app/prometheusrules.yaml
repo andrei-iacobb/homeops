@@ -333,6 +333,49 @@ spec:
           summary: PostgreSQL logical backup has no recent successful run
           description: Check the database backup job. The dashboard shows the last successful
             backup age.
+      - alert: VolSyncBackupStale
+        expr: (time() - volsync_source_last_sync_timestamp_seconds) > 30*3600
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: VolSync backup {{ $labels.namespace }}/{{ $labels.name }} has not succeeded for {{ $value | humanizeDuration }}
+          description: >-
+            Daily backups are older than 30h. Check the mover pod logs
+            (`kubectl -n {{ $labels.namespace }} logs -l volsync.backube/owner-name={{ $labels.name }}`);
+            on 16-17 Dec the cause was the TrueNAS MinIO pool being full.
+      - alert: VolSyncMoverFailing
+        expr: volsync_source_last_result{result="Failed"} == 1
+        for: 3h
+        labels:
+          severity: warning
+        annotations:
+          summary: VolSync backup {{ $labels.namespace }}/{{ $labels.name }} keeps failing
+          description: The latest mover run failed and has not recovered for 3h.
+      - alert: ForgejoBackupStale
+        expr: (time() - kube_cronjob_status_last_successful_time{namespace="default",cronjob="forgejo-backup"}) > 36*3600
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: Forgejo dump has no successful run in 36h
+          description: The job refuses to run below 12 GB free on the backup pool. Check `kubectl -n default logs job/<latest forgejo-backup>`.
+      - alert: TrueNASPoolFillingUp
+        expr: truenas_pool_free_percent < 25 and predict_linear(truenas_pool_free_bytes[24h], 7*86400) < 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: TrueNAS pool {{ $labels.pool }} will be full within a week at the current rate
+          description: Fires before TrueNASPoolAlmostFull (<10%). Review retention and orphaned backup prefixes.
+      - alert: TrueNASPoolCritical
+        expr: truenas_pool_free_percent < 5
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: TrueNAS pool {{ $labels.host }}/{{ $labels.pool }} has under 5% free
+          description: Backups writing to it will start failing. Free space now.
       - alert: VolSyncBackupOutOfSync
         expr: volsync_volume_out_of_sync{role="source"} > 0
         for: 2h
