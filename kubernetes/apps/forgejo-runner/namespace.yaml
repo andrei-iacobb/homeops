@@ -1,0 +1,13 @@
+---
+# Forgejo Actions runner. Its dind sidecar is privileged, so it lives alone
+# here: no fleet RoleBinding, no copy of cluster-secrets (no sops component),
+# and Pod Security "privileged" on purpose. Moved out of `default` on
+# 17 Dec 2026 so `default` can enforce baseline.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: forgejo-runner
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
