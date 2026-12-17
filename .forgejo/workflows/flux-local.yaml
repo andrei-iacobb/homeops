@@ -35,8 +35,14 @@ jobs:
         id: changed-files
         uses: tj-actions/changed-files@24d32ffd492484c1d75e0c0b894501ddb9d30d62 # v47
         with:
-          files: kubernetes/**
+          # Include this workflow so edits to it are exercised on their own PR.
+          files: |
+            kubernetes/**
+            .forgejo/workflows/flux-local.yaml
 
+  # --allow-missing-secrets: private sources whose auth Secret is SOPS-only or
+  # cluster-created (e.g. default/neatplan-release via git-iacob-pull-secret)
+  # are soft-skipped instead of failing every PR. cert/proxy refs still fail.
   test:
     name: Flux Local Test
     needs: pre-job
@@ -48,15 +54,21 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
-          HEAD_REF: ${{ github.head_ref }}
+          PR_NUMBER: ${{ github.event.number }}
         run: |
           set -eo pipefail
           VOL="flate-${GITHUB_RUN_ID}-test"
           docker volume create "$VOL" >/dev/null
           trap 'docker volume rm "$VOL" >/dev/null 2>&1 || true' EXIT
           CLONE_URL="https://token:${TOKEN}@${SERVER#https://}/${REPO}.git"
-          docker run --rm -v "$VOL":/w "$GIT_IMAGE" \
-            clone --depth 1 --branch "$HEAD_REF" "$CLONE_URL" /w/pr
+          # Fetch the PR ref, not the head branch: automerge (Renovate, or a
+          # manual merge with branch deletion) often deletes the branch before
+          # this job starts, and refs/pull/N/head survives that.
+          docker run --rm -v "$VOL":/w -e CLONE_URL="$CLONE_URL" -e PR_NUMBER="$PR_NUMBER" \
+            --entrypoint sh "$GIT_IMAGE" -c 'set -e
+              git init -q /w/pr && cd /w/pr
+              git fetch -q --depth 1 "$CLONE_URL" "refs/pull/${PR_NUMBER}/head"
+              git checkout -q FETCH_HEAD'
           # The dind network is IPv4-only, while flate is a static Go binary
           # whose resolver can select unusable AAAA records without fallback.
           source_hosts=(backube.github.io grafana.github.io kubernetes-sigs.github.io charts.goauthentik.io cdn01.quay.io)
@@ -69,7 +81,8 @@ jobs:
           done
           docker run --rm "${host_args[@]}" \
             -v "$VOL":/w "$FLATE_IMAGE" \
-            test all --path /w/pr --cache-dir /tmp/flate-cache --no-progress
+            test all --path /w/pr --cache-dir /tmp/flate-cache --no-progress \
+            --allow-missing-secrets
 
   diff:
     name: Flux Local Diff
@@ -85,7 +98,6 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
-          HEAD_REF: ${{ github.head_ref }}
           BASE_REF: ${{ github.base_ref }}
           PR_NUMBER: ${{ github.event.number }}
         run: |
@@ -94,8 +106,14 @@ jobs:
           docker volume create "$VOL" >/dev/null
           trap 'docker volume rm "$VOL" >/dev/null 2>&1 || true' EXIT
           CLONE_URL="https://token:${TOKEN}@${SERVER#https://}/${REPO}.git"
-          docker run --rm -v "$VOL":/w "$GIT_IMAGE" \
-            clone --depth 1 --branch "$HEAD_REF" "$CLONE_URL" /w/pr
+          # Fetch the PR ref, not the head branch: automerge (Renovate, or a
+          # manual merge with branch deletion) often deletes the branch before
+          # this job starts, and refs/pull/N/head survives that.
+          docker run --rm -v "$VOL":/w -e CLONE_URL="$CLONE_URL" -e PR_NUMBER="$PR_NUMBER" \
+            --entrypoint sh "$GIT_IMAGE" -c 'set -e
+              git init -q /w/pr && cd /w/pr
+              git fetch -q --depth 1 "$CLONE_URL" "refs/pull/${PR_NUMBER}/head"
+              git checkout -q FETCH_HEAD'
           docker run --rm -v "$VOL":/w "$GIT_IMAGE" \
             clone --depth 1 --branch "$BASE_REF" "$CLONE_URL" /w/base
           source_hosts=(backube.github.io grafana.github.io kubernetes-sigs.github.io charts.goauthentik.io cdn01.quay.io)
@@ -112,6 +130,7 @@ jobs:
             --path /w/pr \
             --path-orig /w/base \
             --cache-dir /tmp/flate-cache \
+            --allow-missing-secrets \
             --output gitea --no-progress | tee diff.out || true
           if [ -s diff.out ]; then
             # Markdown backticks and jq's $b are deliberately literal here.
