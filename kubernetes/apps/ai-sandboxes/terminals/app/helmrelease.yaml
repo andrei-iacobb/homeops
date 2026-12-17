@@ -22,9 +22,6 @@ spec:
               metadata:
                 name: terminals-orchestrator
               spec:
-                strategy:
-                  type: Recreate
-                  rollingUpdate: null
                 template:
                   spec:
                     containers:
