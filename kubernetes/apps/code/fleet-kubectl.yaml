@@ -11,11 +11,11 @@
 #   Per namespace (fleet-operate, a RoleBinding in each namespace's
 #   fleet-operate.yaml): exec/attach/port-forward, delete pods, restart and
 #   scale workloads, Jobs, VolSync. Only bound where Pod Security "baseline" is
-#   enforced: ai, code, databases, external-services, media (not ai-sandboxes:
+#   enforced: ai, code, databases, default, external-services, media (not ai-sandboxes:
 #   its terminals-operator ServiceAccount is cluster-wide and a Job could
 #   borrow it). The VAP fleet-workload-guard (kube-system) stops it changing
 #   pod templates or running Jobs that mount Secrets or use another SA.
-#   Not bound in kube-system, monitoring, network, default, flux-system,
+#   Not bound in kube-system, monitoring, network, forgejo-runner, flux-system,
 #   system-upgrade or openebs, which run privileged or host-mounting pods, so
 #   these verbs there would be root on the node.
 # It can't read Secrets via the API (exec into a pod still sees that pod's
