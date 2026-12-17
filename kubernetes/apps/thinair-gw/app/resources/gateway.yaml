@@ -5,11 +5,19 @@ metadata:
   name: model-gateway
 data:
   default.conf.template: |
+    # Sandboxes run untrusted code with internet access: cap what one sandbox
+    # can spend (per pod IP) so a runaway or hostile script can't drain quota.
+    limit_req_zone $binary_remote_addr zone=perpod:10m rate=30r/m;
+    limit_conn_zone $binary_remote_addr zone=perpodconn:10m;
     server {
       listen 8080;
       client_max_body_size 64m;
       location = /healthz { return 200 "ok\n"; }
       location / {
+        limit_req zone=perpod burst=20 nodelay;
+        limit_conn perpodconn 6;
+        limit_req_status 429;
+        limit_conn_status 429;
         proxy_pass http://cliproxy.code.svc.cluster.local:8317;
         # Whatever the sandbox sent is replaced with the real key.
         proxy_set_header Authorization "Bearer ${THINAIR_KEY}";
