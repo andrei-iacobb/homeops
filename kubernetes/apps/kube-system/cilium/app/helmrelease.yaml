@@ -32,7 +32,32 @@ spec:
     gatewayAPI:
       enabled: false
     hubble:
-      enabled: false
+      enabled: true
+      relay:
+        enabled: true
+        rollOutPods: true
+      # Thin Air Act 3: record what the code fleet connects to, so its egress
+      # allowlist comes from real flows (docs/plans/fleet-egress-draft.yaml).
+      # Only new outbound flows from the code namespace, written on the node.
+      export:
+        static:
+          enabled: true
+          filePath: /var/run/cilium/hubble/fleet-flows.log
+          fileMaxSizeMb: 50
+          fileMaxBackups: 5
+          fieldMask:
+            - time
+            - source.namespace
+            - source.pod_name
+            - destination.namespace
+            - destination.pod_name
+            - destination_names
+            - IP.destination
+            - l4
+            - verdict
+          allowList:
+            - source_pod: ["code/"]
+              reply: [false]
     ipam:
       mode: kubernetes
     ipv4NativeRoutingCIDR: "10.67.0.0/16"
