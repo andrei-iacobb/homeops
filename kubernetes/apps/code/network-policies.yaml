@@ -119,7 +119,8 @@ spec:
   ingress:
     - fromEndpoints:
         - matchLabels:
-            k8s:io.kubernetes.pod.namespace: thinair
+            k8s:io.kubernetes.pod.namespace: thinair-gw
+            app.kubernetes.io/name: model-gateway
       toPorts:
         - ports:
             - port: "8317"

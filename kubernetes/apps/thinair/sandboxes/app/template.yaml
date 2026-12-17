@@ -33,10 +33,16 @@ spec:
           env:
             - name: HOME
               value: /work
+            # Model calls go through the thinair-gw gateway, which swaps
+            # these placeholder keys for the real one.
             - name: OPENAI_BASE_URL
-              value: http://cliproxy.code.svc.cluster.local:8317/v1
+              value: http://model-gateway.thinair-gw.svc.cluster.local:8080/v1
+            - name: OPENAI_API_KEY
+              value: thinair-placeholder
             - name: ANTHROPIC_BASE_URL
-              value: http://cliproxy.code.svc.cluster.local:8317
+              value: http://model-gateway.thinair-gw.svc.cluster.local:8080
+            - name: ANTHROPIC_API_KEY
+              value: thinair-placeholder
           resources:
             requests:
               cpu: 250m
