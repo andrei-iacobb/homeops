@@ -8,6 +8,34 @@ spec:
     kind: OCIRepository
     name: terminals
   interval: 1h
+  # The chart has no volume values; mount a PVC over the orchestrator's
+  # SQLite data dir so templates survive restarts.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: Deployment
+              name: terminals-orchestrator
+            patch: |
+              apiVersion: apps/v1
+              kind: Deployment
+              metadata:
+                name: terminals-orchestrator
+              spec:
+                strategy:
+                  type: Recreate
+                  rollingUpdate: null
+                template:
+                  spec:
+                    containers:
+                      - name: orchestrator
+                        volumeMounts:
+                          - name: data
+                            mountPath: /app/data
+                    volumes:
+                      - name: data
+                        persistentVolumeClaim:
+                          claimName: terminals-orchestrator-data
   values:
     existingSecret: terminals-secret
     crd:
