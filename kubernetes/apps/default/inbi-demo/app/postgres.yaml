@@ -41,7 +41,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: postgres
-          image: postgres:16.16-bookworm@sha256:85c4db7e2eec4e087c16d3ae09c94a44b622b857d7c3517650a58a0fca47dd1b
+          image: postgres:16.16-bookworm@sha256:0c3a51a45c1223b934346360b8aed8b9bc3e44a832de817d5bd2d525eccb9129
           env:
             - name: POSTGRES_USER
               value: inbi_sandbox
