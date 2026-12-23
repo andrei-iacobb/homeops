@@ -122,10 +122,11 @@ spec:
                 memory: 3Gi
                 ephemeral-storage: 3Gi
     defaultPodOptions:
-      # Thin Air Act 2 canary (16 Dec 2026): gamma runs in a Kata microVM.
-      # Rollback = delete this line. Soak review 23 Dec; virtiofs costs ~0.3s
-      # git status and ~8x slower fsync-heavy sqlite vs beta (plain pod).
-      runtimeClassName: kata
+      # Thin Air Act 2: gamma runs in a Kata microVM. Soak review 23 Dec 2026: no
+      # restarts or OOMs of its own, but file access over virtiofs is slower than
+      # beta (plain pod). kata-fs-a caches reads harder. Rollback = `kata`, or
+      # delete this line for a plain pod.
+      runtimeClassName: kata-fs-a
       terminationGracePeriodSeconds: 30
     service:
       app:
