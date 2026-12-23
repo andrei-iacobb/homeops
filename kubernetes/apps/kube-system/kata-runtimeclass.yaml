@@ -35,3 +35,14 @@ overhead:
   podFixed:
     cpu: 250m
     memory: 160Mi
+---
+# `kata-fs-a` that may also attach disks to the VM. Used with kata-disks.yaml.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: kata-fs-b
+handler: kata-fs-b
+overhead:
+  podFixed:
+    cpu: 250m
+    memory: 160Mi
