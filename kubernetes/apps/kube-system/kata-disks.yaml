@@ -1,0 +1,53 @@
+---
+# Tells Kata which volumes are really disk images (Kata "direct-assigned volumes").
+# Kata looks a volume's host path up here and, if listed, attaches the image to the
+# VM and mounts it there, with no privileges in the pod. /run is empty after every
+# boot, so this rewrites the entry. A pod that starts first fails its own
+# disk-check init container and retries. Directory name = base64url(host path).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kata-disks
+spec:
+  selector:
+    matchLabels: &labels
+      app.kubernetes.io/name: kata-disks
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      automountServiceAccountToken: false
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: kata-disks
+          image: docker.io/library/busybox:1.38
+          command:
+            - sh
+            - -ec
+            - |
+              # /var/kata-disks/gamma
+              d=/direct-volumes/L3Zhci9rYXRhLWRpc2tzL2dhbW1h
+              mkdir -p "$d"
+              echo '{"volume-type":"block","device":"/var/kata-disks/gamma/workspace.img","fstype":"ext4","options":["noatime"]}' > "$d/.new"
+              mv "$d/.new" "$d/mountInfo.json"
+              exec sleep 2147483647
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 1m
+              memory: 4Mi
+            limits:
+              memory: 16Mi
+          volumeMounts:
+            - name: direct-volumes
+              mountPath: /direct-volumes
+      volumes:
+        - name: direct-volumes
+          hostPath:
+            path: /run/kata-containers/shared/direct-volumes

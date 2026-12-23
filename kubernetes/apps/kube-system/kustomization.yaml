@@ -9,6 +9,7 @@ components:
 resources:
   - ./namespace.yaml
   - ./kata-runtimeclass.yaml
+  - ./kata-disks.yaml
   - ./fleet-flux-policy.yaml
   - ./cilium/ks.yaml
   - ./coredns/ks.yaml

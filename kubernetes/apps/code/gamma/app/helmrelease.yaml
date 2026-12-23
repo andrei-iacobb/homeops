@@ -22,6 +22,14 @@ spec:
         type: statefulset
         annotations:
           reloader.stakater.com/auto: "true"
+        initContainers:
+          # Never start on the bare folder: without the disk attached, /workspace
+          # would look empty and new work would land outside it.
+          disk-check:
+            image:
+              repository: docker.io/library/busybox
+              tag: "1.38"
+            command: ["grep", "-q", " /workspace ext4 ", "/proc/mounts"]
         containers:
           app:
             image:
@@ -124,9 +132,9 @@ spec:
     defaultPodOptions:
       # Thin Air Act 2: gamma runs in a Kata microVM. Soak review 23 Dec 2026: no
       # restarts or OOMs of its own, but file access over virtiofs is slower than
-      # beta (plain pod). kata-fs-a caches reads harder. Rollback = `kata`, or
-      # delete this line for a plain pod.
-      runtimeClassName: kata-fs-a
+      # beta (plain pod). kata-fs-b attaches /workspace as a disk instead. Rollback:
+      # swap the two workspace mounts below and set `kata-fs-a`.
+      runtimeClassName: kata-fs-b
       terminationGracePeriodSeconds: 30
     service:
       app:
@@ -151,6 +159,16 @@ spec:
         accessMode: ReadWriteOnce
         storageClass: openebs-hostpath
         size: 60Gi
+        # The pre-23 Dec 2026 workspace, kept as a read-only fallback.
+        retain: true
+        advancedMounts:
+          gamma:
+            app:
+              - path: /workspace-old
+                readOnly: true
+      workspace-disk:
+        type: persistentVolumeClaim
+        existingClaim: gamma-workspace-disk
         globalMounts:
           - path: /workspace
       desktop-config:

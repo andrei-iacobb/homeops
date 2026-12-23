@@ -12,6 +12,11 @@ machine:
           privileged_without_host_devices = true
         [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.kata-fs-a.options]
           ConfigPath = "/var/kata/fs-a.toml"
+        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.kata-fs-b]
+          runtime_type = "io.containerd.kata.v2"
+          privileged_without_host_devices = true
+        [plugins."io.containerd.cri.v1.runtime".containerd.runtimes.kata-fs-b.options]
+          ConfigPath = "/var/kata/fs-b.toml"
     # Kata (Cloud Hypervisor) config for the kata-fs-a runtime: the stock 4.3.1
     # extension config with virtio_fs_cache auto -> always. Recheck it against the
     # extension's configuration.toml when Kata is upgraded. Written at boot only.
@@ -37,6 +42,86 @@ machine:
         memory_slots = 10
         default_maxmemory = 0
         disable_block_device_use = true
+        shared_fs = "virtio-fs"
+        virtio_fs_daemon = "/usr/local/libexec/virtiofsd"
+        valid_virtio_fs_daemon_paths = ["/usr/local/libexec/virtiofsd"]
+        virtio_fs_cache_size = 0
+        virtio_fs_queue_size = 1024
+        virtio_fs_extra_args = ["--thread-pool-size=1", "--announce-submounts"]
+        virtio_fs_cache = "always"
+        block_device_driver = "virtio-blk"
+        block_device_cache_set = false
+        block_device_cache_direct = false
+        reclaim_guest_freed_memory = false
+        enable_hugepages = false
+        disable_seccomp = false
+        enable_iommu = false
+        enable_debug = false
+        hypervisor_loglevel = 1
+        disable_image_nvdimm = true
+        hot_plug_vfio = "no-port"
+        cold_plug_vfio = "no-port"
+        guest_hook_path = ""
+        net_rate_limiter_bw_max_rate = 0
+        net_rate_limiter_bw_one_time_burst = 0
+        net_rate_limiter_ops_max_rate = 0
+        net_rate_limiter_ops_one_time_burst = 0
+        disk_rate_limiter_bw_max_rate = 0
+        disk_rate_limiter_bw_one_time_burst = 0
+        disk_rate_limiter_ops_max_rate = 0
+        disk_rate_limiter_ops_one_time_burst = 0
+        [agent.kata]
+        enable_debug = false
+        enable_tracing = false
+        debug_console_enabled = false
+        dial_timeout = 45
+        cdh_api_timeout = 50
+        [runtime]
+        enable_debug = false
+        internetworking_model = "tcfilter"
+        disable_guest_seccomp = true
+        guest_selinux_label = ""
+        enable_tracing = false
+        jaeger_endpoint = ""
+        jaeger_user = ""
+        jaeger_password = ""
+        disable_new_netns = false
+        sandbox_cgroup_only = false
+        static_sandbox_resource_mgmt = false
+        sandbox_bind_mounts = []
+        vfio_mode = "guest-kernel"
+        disable_guest_empty_dir = true
+        emptydir_mode = "shared-fs"
+        experimental = []
+        enable_pprof = false
+        create_container_timeout = 60
+        dan_conf = "/run/kata-containers/dans"
+        kubelet_root_dir = "/var/lib/kubelet"
+        pod_resource_api_sock = ""
+    # kata-fs-b = kata-fs-a plus disable_block_device_use = false, so a volume can be
+    # attached to the VM as a disk (kubernetes/apps/kube-system/kata-disks).
+    - op: create
+      path: /var/kata/fs-b.toml
+      permissions: 0o644
+      content: |
+        [hypervisor.clh]
+        path = "/usr/local/bin/cloud-hypervisor"
+        kernel = "/usr/local/share/kata-containers/vmlinux.container"
+        image = "/usr/local/share/kata-containers/kata-containers.img"
+        rootfs_type = "ext4"
+        rootless = false
+        disable_selinux = false
+        disable_guest_selinux = true
+        enable_annotations = ["enable_iommu", "kernel_params", "kernel_verity_params"]
+        valid_hypervisor_paths = ["/usr/local/bin/cloud-hypervisor"]
+        kernel_params = "cgroup_no_v1=all systemd.unified_cgroup_hierarchy=1"
+        default_vcpus = 1
+        default_maxvcpus = 0
+        disable_nested_virtualization = false
+        default_memory = 2048
+        memory_slots = 10
+        default_maxmemory = 0
+        disable_block_device_use = false
         shared_fs = "virtio-fs"
         virtio_fs_daemon = "/usr/local/libexec/virtiofsd"
         valid_virtio_fs_daemon_paths = ["/usr/local/libexec/virtiofsd"]
