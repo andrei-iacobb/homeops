@@ -85,7 +85,7 @@ spec:
               readOnlyRootFilesystem: false
             resources:
               requests:
-                cpu: 500m
+                cpu: 20m # low on purpose, see ../../fleet-priority.yaml
                 memory: 2Gi
               limits:
                 cpu: "8"
@@ -113,7 +113,7 @@ spec:
             # the whole node.
             resources:
               requests:
-                cpu: 100m
+                cpu: 5m
                 memory: 512Mi
                 ephemeral-storage: 1Gi
               limits:
@@ -121,6 +121,7 @@ spec:
                 memory: 3Gi
                 ephemeral-storage: 3Gi
     defaultPodOptions:
+      priorityClassName: fleet
       terminationGracePeriodSeconds: 30
     service:
       app:

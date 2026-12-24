@@ -7,6 +7,7 @@ components:
   - ../../components/sops
 
 resources:
+  - ./fleet-priority.yaml
   - ./namespace.yaml
   - ./fleet-operate.yaml
   - ./sso-bypass.yaml
