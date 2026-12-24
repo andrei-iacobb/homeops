@@ -93,7 +93,7 @@ spec:
               readOnlyRootFilesystem: false
             resources:
               requests:
-                cpu: 500m
+                cpu: 20m # low on purpose, see ../../fleet-priority.yaml
                 memory: 2Gi
               limits:
                 cpu: "8"
@@ -122,14 +122,50 @@ spec:
             # the whole node.
             resources:
               requests:
-                cpu: 100m
+                cpu: 5m
                 memory: 512Mi
                 ephemeral-storage: 1Gi
               limits:
                 cpu: "2"
                 memory: 3Gi
                 ephemeral-storage: 3Gi
+          # /workspace is a disk image VolSync cannot read, so copy it into /home/t3
+          # (backed up at 03:30) every night. Skips what a reinstall brings back.
+          workspace-backup:
+            image:
+              repository: ghcr.io/andrei-iacobb/patched/t3code-docker
+              tag: 0.28.10-p20261128@sha256:6405f1145364aef53c306e370e358e41efde308124653ade1605fb56cf627d0b
+            command:
+              - bash
+              - -c
+              - |
+                trap 'exit 0' TERM
+                d=/home/t3/.workspace-backup; mkdir -p $d
+                while true; do
+                  if [ -z "$(find $d/workspace.tar -mmin -1200 2>/dev/null)" ]; then
+                    tar -C /workspace --exclude=node_modules --exclude=./.pnpm-store --exclude=./lost+found \
+                      --sort=name -cf $d/.new.tar . ; rc=$?
+                    # 1 = a file changed while being read, which is fine
+                    if [ $rc -le 1 ]; then mv $d/.new.tar $d/workspace.tar; echo "$(date) ok"; else echo "$(date) tar failed: $rc"; fi
+                  fi
+                  now=$(date +%s); next=$(date -d 'today 03:00' +%s); [ $next -le $now ] && next=$(date -d 'tomorrow 03:00' +%s)
+                  sleep $((next - now)) & wait $!
+                done
+            env:
+              TZ: Europe/London
+            securityContext:
+              runAsUser: 1000
+              runAsGroup: 1000
+              allowPrivilegeEscalation: false
+            resources:
+              requests:
+                cpu: 5m
+                memory: 32Mi
+              limits:
+                cpu: "1"
+                memory: 512Mi
     defaultPodOptions:
+      priorityClassName: fleet
       # Thin Air Act 2: gamma runs in a Kata microVM. Soak review 23 Dec 2026: no
       # restarts or OOMs of its own, but file access over virtiofs is slower than
       # beta (plain pod). kata-fs-b attaches /workspace as a disk instead. Rollback:

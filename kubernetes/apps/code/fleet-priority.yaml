@@ -1,0 +1,12 @@
+---
+# The fleet shares one node with production sites. It is evicted first when memory
+# runs out, and its CPU requests are tiny so it only gets idle CPU when the node is
+# busy (CPU shares follow requests; Burthorpe Pooch and Mileton request 25-30m).
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: fleet
+value: -10
+preemptionPolicy: Never
+globalDefault: false
+description: Coding workers. Give way to everything else.
