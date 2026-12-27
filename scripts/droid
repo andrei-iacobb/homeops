@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# droid - disposable Android emulators on the T3OS worker (needs /dev/kvm).
+#
+#   droid setup                      install the Android SDK and image (once)
+#   droid up [name] [--device phone|tablet|small] [--ttl 2h]
+#                                    boot a fresh emulator, print its adb serial
+#   droid ls                         running emulators and when they expire
+#   droid shot <name> [file.png]     screenshot
+#   droid adb <name> <args...>       adb against that emulator
+#   droid down <name>                stop and delete it
+#
+# Each one is headless, starts wiped and deletes itself at its ttl. At most 3
+# run at once. Drive the screen with agent-device: --platform android --serial.
+set -euo pipefail
+export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk} ANDROID_AVD_HOME=${ANDROID_AVD_HOME:-$HOME/.android/avd}
+PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
+IMAGE='system-images;android-36;google_apis;x86_64'
+S=$HOME/.local/state/droid MAX=3
+mkdir -p "$S"
+die() { echo "droid: $*" >&2; exit 1; }
+have() { [ -f "$S/$1/port" ] || die "no emulator called $1 (droid ls)"; }
+port() { cat "$S/$1/port"; }
+secs() { local n=${1%[smhd]}; [[ $n =~ ^[0-9]+$ ]] || die "bad ttl: $1"; case $1 in *m) echo $((n * 60)) ;; *h) echo $((n * 3600)) ;; *d) echo $((n * 86400)) ;; *) echo "$n" ;; esac; }
+
+cmd=${1:-help}; [ $# -eq 0 ] || shift
+case $cmd in
+setup)
+  [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable (sudo usermod -aG kvm $USER, then log in again)"
+  command -v java >/dev/null || sudo apt-get install -y -q openjdk-21-jre-headless
+  if [ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+    t=$(mktemp -d); zip=$(curl -fsSL https://dl.google.com/android/repository/repository2-3.xml | grep -o 'commandlinetools-linux-[0-9]*_latest.zip' | sort -V | tail -1)
+    curl -fsSL -o "$t/tools.zip" "https://dl.google.com/android/repository/$zip"
+    mkdir -p "$ANDROID_HOME/cmdline-tools"; python3 -m zipfile -e "$t/tools.zip" "$t"
+    mv "$t/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"; chmod +x "$ANDROID_HOME"/cmdline-tools/latest/bin/*
+  fi
+  (yes || true) | sdkmanager --licenses >/dev/null
+  sdkmanager platform-tools emulator "$IMAGE" >/dev/null
+  emulator -accel-check
+  ;;
+up)
+  name='' ttl=2h device=phone
+  while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; --device) device=$2; shift 2 ;; *) name=$1; shift ;; esac; done
+  name=${name:-d$(date +%H%M%S)}; [[ $name =~ ^[a-z0-9-]+$ ]] || die "use a-z, 0-9 and - in names"
+  case $device in phone) p=pixel_9 ;; tablet) p=pixel_tablet ;; small) p=pixel_4a ;; *) p=$device ;; esac
+  ttl_s=$(secs "$ttl")
+  exec 9>"$S/.lock"; flock 9
+  [ ! -e "$S/$name" ] || die "$name is already running"
+  set -- "$S"/*/port; [ -e "$1" ] || shift
+  [ $# -lt $MAX ] || die "$MAX emulators already run; stop one first (droid ls)"
+  port=5554; while grep -qsx "$port" "$S"/*/port; do port=$((port + 2)); done
+  mkdir "$S/$name"; echo "$port" >"$S/$name/port"; date -d "+$ttl_s seconds" +%FT%T%z >"$S/$name/expires"
+  flock -u 9
+  trap '[ $? -eq 0 ] || "$0" down "$name" >/dev/null 2>&1' EXIT
+  echo no | avdmanager -s create avd -n "droid-$name" -k "$IMAGE" -d "$p" >/dev/null
+  printf 'hw.keyboard=yes\nhw.ramSize=3072\nhw.cpu.ncore=4\ndisk.dataPartition.size=6G\n' >>"$ANDROID_AVD_HOME/droid-$name.avd/config.ini"
+  systemd-run --user -q --collect --unit "droid-$name" -p RuntimeMaxSec="$ttl_s" -p "ExecStopPost=$(readlink -f "$0") clean $name" \
+    -E ANDROID_HOME="$ANDROID_HOME" -E ANDROID_AVD_HOME="$ANDROID_AVD_HOME" \
+    "$ANDROID_HOME/emulator/emulator" -avd "droid-$name" -port "$port" -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on
+  s=emulator-$port
+  for _ in $(seq 1 90); do
+    # boot_completed comes too early: also wait until the home screen is drawn.
+    # A blank screen compresses to about 15 KB, a drawn one to several hundred.
+    if adb -s "$s" shell 'getprop sys.boot_completed; dumpsys window | grep mCurrentFocus' 2>/dev/null | grep Launcher >/dev/null &&
+      [ "$(adb -s "$s" exec-out screencap -p 2>/dev/null | wc -c)" -gt 100000 ]; then
+      echo "$s"; echo "$name ready, expires in $ttl. droid down $name when done" >&2; exit 0
+    fi
+    systemctl --user -q is-active "droid-$name" || { journalctl --user -u "droid-$name" -n 15 --no-pager >&2; exit 1; }
+    sleep 1
+  done
+  die "$name did not boot in 2 minutes"
+  ;;
+ls) for d in "$S"/*/; do [ -f "$d/port" ] && printf '%-16s emulator-%s  expires %s\n' "$(basename "$d")" "$(cat "$d/port")" "$(cat "$d/expires")"; done; true ;;
+shot) have "$1"; f=${2:-$PWD/$1.png}; adb -s "emulator-$(port "$1")" exec-out screencap -p >"$f"; echo "$f" ;;
+adb) have "$1"; s=emulator-$(port "$1"); shift; exec adb -s "$s" "$@" ;;
+down) have "$1"; systemctl --user stop "droid-$1" 2>/dev/null || true; "$0" clean "$1" ;;
+clean)
+  [[ ${1:-} =~ ^[a-z0-9-]+$ ]] || die "clean needs a name"
+  [ ! -d "$ANDROID_AVD_HOME/droid-$1.avd" ] || avdmanager -s delete avd -n "droid-$1" >/dev/null 2>&1 || true
+  if [ -d "$S/$1" ]; then unlink "$S/$1/port" 2>/dev/null || true; unlink "$S/$1/expires" 2>/dev/null || true; rmdir "$S/$1" 2>/dev/null || true; fi
+  ;;
+*) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac
