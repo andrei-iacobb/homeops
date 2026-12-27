@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """vehicle-check: UK vehicle lookup service (pure Python stdlib, single file).
 
-GET /v1/check/<VRM>            JSON report
-GET /v1/check/<VRM>?format=pdf PDF report (rendered by a Gotenberg sidecar)
-GET /v1/check/<VRM>?format=html
+GET /                    website: registration box only
+GET /report?reg=<VRM>    PDF report (rendered by a Gotenberg sidecar), no auth
+GET /v1/check/<VRM>      JSON report, needs "Authorization: Bearer <cliproxy key>"
     &refresh=1   force a new paid Vehicle Data Global lookup (ignores cache)
     &ai=0        skip the AI analysis (faults, checklist, price view)
-    &raw=1       include the raw VDG payloads in JSON
-GET /           small form for phone use
-GET /healthz    liveness, free
+    &raw=1       include the raw VDG payloads
+GET /healthz             liveness, free
 
-Auth: "Authorization: Bearer <token>" or "?key=<token>" (tokens in API_TOKENS).
+The JSON API accepts the same key used for cliproxy (LLM_API_KEY), or API_TOKENS if set.
 
 Data: Vehicle Data Global r2 packages (paid per call, cached per VRM on disk).
 AI:   an OpenAI-compatible chat endpoint (cliproxy) adds common engine/model
@@ -787,33 +786,24 @@ def to_pdf(page):
 
 INDEX = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vehicle check</title><style>
-:root{--bg:#fff;--fg:#1c1f24;--mut:#6b7280;--bd:#d6d9de}
-@media (prefers-color-scheme:dark){:root{--bg:#121417;--fg:#e8eaed;--mut:#9aa0a8;--bd:#33373d}}
-body{font-family:-apple-system,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px 16px;display:flex;justify-content:center}
-main{width:100%;max-width:420px}h1{font-size:22px;margin:0 0 16px}
-label{display:block;font-size:13px;color:var(--mut);margin:14px 0 6px}
-input{width:100%;box-sizing:border-box;font-size:18px;padding:10px 12px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg)}
-#vrm{background:#f7d117;color:#1c1f24;font-weight:800;letter-spacing:.08em;text-transform:uppercase;text-align:center;font-size:24px}
-.row{display:flex;gap:8px;margin-top:18px}button{flex:1;font-size:16px;padding:12px;border-radius:8px;border:1px solid var(--bd);background:var(--fg);color:var(--bg);font-weight:600}
-button.s{background:transparent;color:var(--fg)}p{font-size:13px;color:var(--mut)}
-</style></head><body><main><h1>Vehicle check</h1>
-<label for="vrm">Registration</label><input id="vrm" autocomplete="off" placeholder="AB12 CDE">
-<label for="key">API key</label><input id="key" type="password" autocomplete="current-password">
-<label><input type="checkbox" id="fresh" style="width:auto"> Force a fresh lookup (costs about £0.95)</label>
-<div class="row"><button onclick="go('pdf')">PDF</button><button class="s" onclick="go('html')">Web</button><button class="s" onclick="go('json')">JSON</button></div>
-<p>The first lookup of a car takes about a minute while the AI analysis runs. Repeat lookups come from the cache and cost nothing.</p>
-<script>
-const k=document.getElementById('key');try{k.value=localStorage.getItem('vc-key')||''}catch(e){}
-function go(f){const v=document.getElementById('vrm').value.replace(/\\s+/g,'').toUpperCase();if(!v)return;
-try{localStorage.setItem('vc-key',k.value)}catch(e){}
-location.href='/v1/check/'+encodeURIComponent(v)+'?format='+f+'&key='+encodeURIComponent(k.value)+(document.getElementById('fresh').checked?'&refresh=1':'')}
-</script></main></body></html>"""
+:root{--bg:#fff;--fg:#1c1f24;--mut:#6b7280}
+@media (prefers-color-scheme:dark){:root{--bg:#121417;--fg:#e8eaed;--mut:#9aa0a8}}
+body{font-family:-apple-system,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:24px 16px;min-height:80vh;display:flex;align-items:center;justify-content:center}
+form{width:100%;max-width:380px;display:flex;flex-direction:column;gap:12px}
+input{box-sizing:border-box;width:100%;background:#f7d117;color:#1c1f24;border:3px solid #1c1f24;border-radius:8px;font:900 34px/1 "Arial Black",Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;text-align:center;padding:12px 8px}
+button{font-size:17px;font-weight:600;padding:14px;border-radius:8px;border:0;background:var(--fg);color:var(--bg)}
+p{margin:0;font-size:13px;color:var(--mut);text-align:center}
+</style></head><body><form action="/report" method="get">
+<input name="reg" aria-label="Registration" placeholder="AB12 CDE" autocomplete="off" autocapitalize="characters" required>
+<button>Get PDF report</button>
+<p>A new reg takes about a minute. Cars checked in the last 7 days load instantly.</p>
+</form></body></html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "vehicle-check/1"
 
-    def log_message(self, fmt, *args):  # never log query strings (API key)
+    def log_message(self, fmt, *args):  # never log headers or query strings
         pass
 
     def send(self, code, body, ctype="application/json", extra=None):
@@ -831,13 +821,24 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def authed(self, qs):
-        tok = ""
+    def authed(self):
+        # JSON API only: Bearer header with the cliproxy key (or API_TOKENS if set).
         h = self.headers.get("Authorization", "")
-        if h.lower().startswith("bearer "):
-            tok = h[7:].strip()
-        tok = tok or (qs.get("key") or [""])[0]
-        return bool(API_TOKENS) and any(hmac.compare_digest(tok.encode(), t.encode()) for t in API_TOKENS)
+        tok = h[7:].strip() if h.lower().startswith("bearer ") else ""
+        valid = API_TOKENS or ([LLM_API_KEY] if LLM_API_KEY else [])
+        return bool(tok) and any(hmac.compare_digest(tok.encode(), t.encode()) for t in valid)
+
+    def report(self, vrm, refresh=False, want_ai=True):
+        with vrm_lock(vrm):
+            data = lookup(vrm, refresh)
+            report = build_report(data)
+            ai = data.get("ai")
+            if want_ai and (not ai or ai.get("error") or (refresh and not data["_cache"]["hit"])):
+                ai = ai_analyse(report)
+                if not ai.get("error"):
+                    data["ai"] = ai
+                    save_cache(vrm, {k: v for k, v in data.items() if k != "_cache"})
+        return data, report, (ai if want_ai else None)
 
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
@@ -847,41 +848,31 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if u.path == "/":
             return self.send(200, INDEX, "text/html; charset=utf-8")
-        mm = re.fullmatch(r"/v1/check/([^/]+)", u.path)
-        if not mm:
+        web = u.path == "/report"
+        mm = None if web else re.fullmatch(r"/v1/check/([^/]+)", u.path)
+        if not web and not mm:
             return self.send(404, {"error": "not found"})
-        if not self.authed(qs):
-            return self.send(401, {"error": "unauthorised"}, extra={"WWW-Authenticate": "Bearer"})
-        vrm = re.sub(r"\s+", "", urllib.parse.unquote(mm.group(1))).upper()
+        raw_vrm = (qs.get("reg") or [""])[0] if web else urllib.parse.unquote(mm.group(1))
+        vrm = re.sub(r"\s+", "", raw_vrm).upper()
         if not VRM_RE.match(vrm):
             return self.send(400, {"error": "invalid registration"})
-        fmt = (qs.get("format") or ["json"])[0]
-        refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true")
-        want_ai = (qs.get("ai") or ["1"])[0] not in ("0", "false")
+        if not web and not self.authed():
+            return self.send(401, {"error": "unauthorised: send Authorization: Bearer <cliproxy key>"}, extra={"WWW-Authenticate": "Bearer"})
         try:
-            with vrm_lock(vrm):
-                data = lookup(vrm, refresh)
-                report = build_report(data)
-                ai = data.get("ai")
-                if want_ai and (not ai or ai.get("error") or refresh and not data["_cache"]["hit"]):
-                    ai = ai_analyse(report)
-                    if not ai.get("error"):
-                        data["ai"] = ai
-                        save_cache(vrm, {k: v for k, v in data.items() if k != "_cache"})
-            log(f"check {vrm} fmt={fmt} cache={'hit' if data['_cache']['hit'] else 'miss'} ai={'ok' if ai and not ai.get('error') else 'none'} {time.time()-t0:.1f}s")
-            if fmt == "json":
-                out = dict(report)
-                out["ai"] = ai if want_ai else None
-                if (qs.get("raw") or ["0"])[0] == "1":
-                    out["raw"] = data["payloads"]
-                return self.send(200, out)
-            page = render_html(report, data, ai if want_ai else None)
-            if fmt == "html":
-                return self.send(200, page, "text/html; charset=utf-8")
-            if fmt == "pdf":
-                pdf = to_pdf(page)
+            if web:  # website: reg in, PDF out; never forces a paid refresh
+                data, report, ai = self.report(vrm)
+                pdf = to_pdf(render_html(report, data, ai))
+                log(f"web {vrm} cache={'hit' if data['_cache']['hit'] else 'miss'} {time.time()-t0:.1f}s")
                 return self.send(200, pdf, "application/pdf", {"Content-Disposition": f'inline; filename="{vrm}-vehicle-report.pdf"'})
-            return self.send(400, {"error": "format must be json, html or pdf"})
+            refresh = (qs.get("refresh") or ["0"])[0] in ("1", "true")
+            want_ai = (qs.get("ai") or ["1"])[0] not in ("0", "false")
+            data, report, ai = self.report(vrm, refresh, want_ai)
+            log(f"api {vrm} cache={'hit' if data['_cache']['hit'] else 'miss'} {time.time()-t0:.1f}s")
+            out = dict(report)
+            out["ai"] = ai
+            if (qs.get("raw") or ["0"])[0] == "1":
+                out["raw"] = data["payloads"]
+            return self.send(200, out)
         except LookupError_ as ex:
             return self.send(ex.status, {"error": str(ex)})
         except Exception as ex:
@@ -890,8 +881,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    if not API_TOKENS:
-        log("WARNING: API_TOKENS empty; every /v1 request will be rejected")
     log(f"vehicle-check listening on :{PORT} model={LLM_MODEL} pdf={'gotenberg' if GOTENBERG_URL else 'chrome' if CHROME_PATH else 'none'}")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

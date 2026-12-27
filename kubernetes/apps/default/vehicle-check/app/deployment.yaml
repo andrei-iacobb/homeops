@@ -1,6 +1,7 @@
 ---
 # vehicle-check: UK vehicle lookup API (Vehicle Data Global data + AI buyer's
-# analysis via cliproxy). JSON, HTML or PDF; PDFs rendered by the Gotenberg
+# analysis via cliproxy). Website: reg in, PDF out; JSON API needs the cliproxy
+# key as a Bearer token. PDFs rendered by the Gotenberg
 # sidecar on localhost. Single stdlib Python file from a ConfigMap.
 apiVersion: apps/v1
 kind: Deployment
