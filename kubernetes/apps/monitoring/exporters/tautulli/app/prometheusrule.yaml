@@ -1,0 +1,35 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: plex-streams
+  labels:
+    prometheus: kube-prometheus-stack
+    role: alert-rules
+spec:
+  groups:
+    - name: plex-streams
+      rules:
+        # Starting and seeking also buffer, so one or two events are normal.
+        # Stalls are charted but not alerted: closing the app looks the same.
+        - alert: PlexStreamBuffering
+          expr: |
+            increase(plex_viewer_buffering_events_total[10m]) > 3
+              or increase(plex_viewer_buffering_seconds_total[10m]) > 30
+          labels:
+            severity: warning
+          annotations:
+            summary: "Plex keeps buffering for {{ $labels.user }} on {{ $labels.player }}"
+            description: >-
+              Check the Plex Streams dashboard: compare the stream bitrate with
+              relay throughput, and Plex pod CPU if the video is transcoding.
+              Someone is watching right now: do not restart Plex, Tautulli or the
+              relay to fix this.
+        - alert: TautulliExporterDown
+          expr: tautulli_up == 0 or absent(tautulli_up)
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Plex stream metrics are missing"
+            description: "tautulli-exporter has had no activity data for 15m. Check Tautulli, its connection to Plex, and the API key."

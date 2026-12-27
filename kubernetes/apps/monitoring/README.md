@@ -37,6 +37,13 @@ This directory contains the Prometheus and Grafana monitoring stack for the home
 - **Secrets**: `ilo-dl360-secret`, `ilo-dl380-secret`
 - **Metrics**: Server temperature, power, hardware health
 
+#### Tautulli (Plex streams)
+- **Exporter**: `exporters/tautulli/app/resources/tautulli-exporter.py`, run from a ConfigMap
+- **Port**: 9100
+- **Secret**: `tautulli-exporter-secret` (`api-key`, from Tautulli > Settings > Web Interface)
+- **Metrics**: Per-viewer state, buffering, stalls, bitrate and watch-together drift
+- **Dashboard**: `/d/plex-streams`
+
 ## Configuration Required
 
 ### Secrets to Update

@@ -1,0 +1,17 @@
+---
+# ClusterIP only: scraped in-cluster by Prometheus, no HTTPRoute.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tautulli-exporter
+  labels:
+    app: tautulli-exporter
+spec:
+  type: ClusterIP
+  selector:
+    app: tautulli-exporter
+  ports:
+    - name: metrics
+      port: 9100
+      targetPort: metrics
+      protocol: TCP

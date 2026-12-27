@@ -12,5 +12,6 @@ resources:
   - wireguard-oci/app
   - syncthing/app
   - cliproxy/app
+  - tautulli/app
   - homeassistant/app
   - platform/app
