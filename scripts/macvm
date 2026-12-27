@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# macvm - disposable macOS VMs on Andrei's Mac, cloned from the `macos-dev` image.
+#
+#   macvm up [name]           clone and boot one without a window
+#   macvm sh <name> [cmd...]  shell, or run a command, inside it
+#   macvm ls                  list VMs
+#   macvm down <name>         stop and delete it
+#
+# Apple's licence allows macOS VMs only on Apple computers, two at a time. Each
+# takes 6 GB of memory. Guest login is lume/lume, reachable from this Mac only.
+set -euo pipefail
+export LUME_TELEMETRY_ENABLED=false
+BASE=macos-dev
+die() { echo "macvm: $*" >&2; exit 1; }
+vm() { [[ ${1:-} =~ ^mv-[a-z0-9-]+$ ]] || die "names look like mv-abc (macvm ls)"; }
+addr() { lume get "$1" --format json | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d[0] if isinstance(d,list) else d; print(d.get("ipAddress") or "")'; }
+guest() {
+  local ip ask; ip=$(addr "$1"); shift; [ -n "$ip" ] || { echo "macvm: no address yet" >&2; return 1; }
+  ask=$(mktemp); trap 'unlink "$ask"' RETURN; printf '#!/bin/sh\necho lume\n' >"$ask"; chmod 700 "$ask"
+  SSH_ASKPASS=$ask SSH_ASKPASS_REQUIRE=force ssh -o LogLevel=ERROR -o PubkeyAuthentication=no \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=3 "lume@$ip" "$@"
+}
+cmd=${1:-help}; [ $# -eq 0 ] || shift
+case $cmd in
+up)
+  name=mv-${1:-$(date +%H%M%S)}; vm "$name"
+  [ "$(lume ls | grep -c ' running ')" -lt 2 ] || die "two macOS VMs already run, which is Apple's limit"
+  free=$(df -g "$HOME" | awk 'NR==2{print $4}'); [ "$free" -ge 25 ] || die "only $free GB of disk free"
+  lume clone "$BASE" "$name" >/dev/null 2>&1 || die "could not clone $BASE"
+  nohup lume run "$name" --no-display >"${TMPDIR:-/tmp}/$name.log" 2>&1 &
+  for _ in $(seq 1 60); do guest "$name" true 2>/dev/null && { echo "$name"; exit 0; }; sleep 1; done
+  die "$name did not come up; see ${TMPDIR:-/tmp}/$name.log"
+  ;;
+sh) vm "${1:-}"; guest "$@" ;;
+ls) lume ls ;;
+down) vm "${1:-}"; lume stop "$1" >/dev/null 2>&1 || true; lume delete "$1" --force >/dev/null; echo "deleted $1" ;;
+*) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac
