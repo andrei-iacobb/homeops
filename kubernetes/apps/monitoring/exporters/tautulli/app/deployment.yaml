@@ -1,0 +1,78 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tautulli-exporter
+  labels:
+    app: tautulli-exporter
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tautulli-exporter
+  template:
+    metadata:
+      labels:
+        app: tautulli-exporter
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tautulli-exporter
+          image: ghcr.io/andrei-iacobb/patched/python:3.15.2-slim-p20261207@sha256:8753503cc339257a05b3c86d747e584aa1d2438d3ab93960970ee1abea81d470
+          command: ["python3", "-I", "/app/tautulli-exporter.py"]
+          ports:
+            - name: metrics
+              containerPort: 9100
+          env:
+            - name: TAUTULLI_URL
+              value: "http://tautulli.media.svc.cluster.local"
+            - name: TAUTULLI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: tautulli-exporter-secret
+                  key: api-key
+            - name: POLL_SECONDS
+              value: "3"
+            - name: LISTEN_PORT
+              value: "9100"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: app
+          configMap:
+            name: tautulli-exporter-code
