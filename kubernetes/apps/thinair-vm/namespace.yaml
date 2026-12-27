@@ -1,0 +1,10 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: thinair-vm
+  labels:
+    # Server-side: nothing privileged and no host mounts, whoever creates it.
+    pod-security.kubernetes.io/enforce: baseline
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled

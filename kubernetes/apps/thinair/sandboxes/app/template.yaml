@@ -21,6 +21,12 @@ spec:
         thinair.iacob.uk/template: dev
     spec:
       runtimeClassName: kata
+      # Throwaway work stays off home-cluster, which runs the production sites.
+      nodeSelector:
+        thinair.iacob.uk/vm-host: "true"
+      tolerations:
+        - key: thinair.iacob.uk/vm-host
+          operator: Exists
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 5
@@ -49,7 +55,7 @@ spec:
           resources:
             requests:
               cpu: 250m
-              memory: 512Mi
+              memory: 4Gi
             # Kata pins the guest at the limit: keep it modest.
             limits:
               cpu: "4"

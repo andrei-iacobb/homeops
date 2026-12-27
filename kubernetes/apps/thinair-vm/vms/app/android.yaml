@@ -1,0 +1,174 @@
+---
+# Android 14 phone and tablet. One phone is kept booted, so `thinair phone` is
+# ready in seconds; tablets boot when asked (about a minute).
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: phone
+spec:
+  networkPolicyManagement: Unmanaged # ../../network-policies.yaml (Cilium)
+  envVarsInjectionPolicy: Disallowed
+  failedPodPolicy: Recreate
+  service: true
+  podTemplate:
+    metadata:
+      labels:
+        thinair.iacob.uk/template: phone
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: fleet
+      terminationGracePeriodSeconds: 5
+      nodeSelector:
+        thinair.iacob.uk/vm-host: "true"
+      tolerations:
+        - key: thinair.iacob.uk/vm-host
+          operator: Exists
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1300
+        runAsGroup: 1301
+        fsGroup: 1301
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vm
+          image: docker.io/budtmo/docker-android:emulator_14.0_v3.9.1-p3
+          command: ["bash", "/start/android-start.sh"]
+          env:
+            - name: DEVICE
+              value: pixel_7
+            - name: LCD
+              value: 1080x2400
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 500m
+              memory: 6Gi
+              thinair.iacob.uk/kvm: "1"
+            limits:
+              cpu: "6"
+              memory: 7Gi
+              thinair.iacob.uk/kvm: "1"
+          volumeMounts:
+            - name: start
+              mountPath: /start
+            - name: data
+              mountPath: /data
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: start
+          configMap:
+            name: android-start
+        - name: data
+          emptyDir:
+            sizeLimit: 14Gi
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: phone
+spec:
+  replicas: 1
+  sandboxTemplateRef:
+    name: phone
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: tablet
+spec:
+  networkPolicyManagement: Unmanaged # ../../network-policies.yaml (Cilium)
+  envVarsInjectionPolicy: Disallowed
+  failedPodPolicy: Recreate
+  service: true
+  podTemplate:
+    metadata:
+      labels:
+        thinair.iacob.uk/template: tablet
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: fleet
+      terminationGracePeriodSeconds: 5
+      nodeSelector:
+        thinair.iacob.uk/vm-host: "true"
+      tolerations:
+        - key: thinair.iacob.uk/vm-host
+          operator: Exists
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1300
+        runAsGroup: 1301
+        fsGroup: 1301
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vm
+          image: docker.io/budtmo/docker-android:emulator_14.0_v3.9.1-p3
+          command: ["bash", "/start/android-start.sh"]
+          env:
+            - name: DEVICE
+              value: pixel_tablet
+            - name: LCD
+              value: 2560x1600
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1"]
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests:
+              cpu: 500m
+              memory: 6Gi
+              thinair.iacob.uk/kvm: "1"
+            limits:
+              cpu: "6"
+              memory: 7Gi
+              thinair.iacob.uk/kvm: "1"
+          volumeMounts:
+            - name: start
+              mountPath: /start
+            - name: data
+              mountPath: /data
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: start
+          configMap:
+            name: android-start
+        - name: data
+          emptyDir:
+            sizeLimit: 14Gi
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: tablet
+spec:
+  replicas: 0
+  sandboxTemplateRef:
+    name: tablet

@@ -1,0 +1,37 @@
+---
+# The workers may claim VMs from the fixed templates and reach their ports.
+# No pods/exec on purpose: the VM containers share this node's kernel, so agents
+# only ever run code inside the guest (adb or ssh), never in the container.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: thinair-vm-user
+rules:
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxclaims"]
+    verbs: ["get", "list", "watch", "create", "delete", "patch"]
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxtemplates", "sandboxwarmpools"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["agents.x-k8s.io"]
+    resources: ["sandboxes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: thinair-vm-fleet
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: thinair-vm-user
+subjects:
+  - kind: ServiceAccount
+    name: fleet-kubectl
+    namespace: code

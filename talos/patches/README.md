@@ -13,3 +13,12 @@ Each directory is optional and therefore might not created by default.
 - `controller/`: patches that are applied to the controller configurations
 - `worker/`: patches that are applied to the worker configurations
 - `${node-hostname}/`: patches that are applied to the node with the specified name
+
+## thinair-vm (192.168.1.86)
+
+Worker for throwaway VMs (Proxmox VM 110 on DL360G9), added 27 Dec 2026. It is not in
+`talconfig.yaml`: `talhelper genconfig` fails on Talos 1.14, and its machine config
+holds cluster secrets, so it lives outside git at
+`talos/clusterconfig/kubernetes-thinair-vm.yaml` on Andrei's Mac. The node registers
+with the label `thinair.iacob.uk/vm-host=true` and a NoSchedule taint of the same key.
+Same schematic as home-cluster (Kata, qemu-guest-agent). Nothing on it needs a backup.

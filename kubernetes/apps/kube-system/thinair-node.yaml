@@ -1,0 +1,71 @@
+---
+# thinair-vm (192.168.1.86, Proxmox VM 110 on dl360) only runs throwaway VMs.
+# It is tainted, so nothing lands there unless it asks to.
+# It must never answer for the LoadBalancer addresses production uses.
+apiVersion: cilium.io/v2
+kind: CiliumNodeConfig
+metadata:
+  name: thinair-vm
+spec:
+  nodeSelector:
+    matchLabels:
+      kubernetes.io/hostname: thinair-vm
+  defaults:
+    enable-l2-announcements: "false"
+---
+# Offers /dev/kvm as thinair.iacob.uk/kvm, so VM pods need no privileges.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kvm-device-plugin
+  labels:
+    app.kubernetes.io/name: kvm-device-plugin
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kvm-device-plugin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kvm-device-plugin
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: system-node-critical
+      nodeSelector:
+        thinair.iacob.uk/vm-host: "true"
+      tolerations:
+        - key: thinair.iacob.uk/vm-host
+          operator: Exists
+      containers:
+        - name: plugin
+          image: ghcr.io/squat/generic-device-plugin@sha256:80bb979734d44e73c1a1905c93c9d84a41dcfd1713b71de16650c66188ae6d55
+          args:
+            - --domain
+            - thinair.iacob.uk
+            - --device
+            - '{"name":"kvm","groups":[{"count":12,"paths":[{"path":"/dev/kvm"}]}]}'
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: device-plugins
+              mountPath: /var/lib/kubelet/device-plugins
+            - name: dev
+              mountPath: /dev
+      volumes:
+        - name: device-plugins
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - name: dev
+          hostPath:
+            path: /dev

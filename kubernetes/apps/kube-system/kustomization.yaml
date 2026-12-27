@@ -10,6 +10,7 @@ resources:
   - ./namespace.yaml
   - ./kata-runtimeclass.yaml
   - ./kata-disks.yaml
+  - ./thinair-node.yaml
   - ./fleet-flux-policy.yaml
   - ./cilium/ks.yaml
   - ./coredns/ks.yaml

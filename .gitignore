@@ -20,6 +20,7 @@ secrets/api-keys.yaml
 # Kubernetes
 kubeconfig
 talosconfig
+/talos/clusterconfig/kubernetes-thinair-vm.yaml
 # Misc.
 .private/
 .task/

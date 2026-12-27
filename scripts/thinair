@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
-# thinair - disposable Kata microVM sandboxes for agents (homeops Act 4).
-# A sandbox is a SandboxClaim on the `dev` warm pool in namespace thinair:
-# a pre-booted pod is handed over in seconds and deleted at its shutdown time.
+# thinair - throwaway VMs for agents: Linux sandboxes, dev servers with a URL,
+# Android phones and tablets, and macOS. Everything deletes itself at its ttl.
+#
+#   thinair phone|tablet|mac [name] [--ttl 2h]
+#                                   boot a VM; prints its name and live screen URL
+#   thinair adb <name> <args...>    adb against a phone or tablet
+#   thinair connect <name>          keep adb connected; prints the serial for agent-device
+#   thinair shot <name> [file.png]  screenshot of a phone or tablet
+#   thinair ssh <name> [cmd...]     shell or command inside a mac
 #
 #   thinair up [name] [--ttl 24h]   claim a sandbox (prints its name)
 #   thinair dev [dir] [--port 3000] [--ttl 4h] [--env FILE] [-- cmd...]
@@ -10,20 +16,58 @@
 #   thinair url <name> [port]       print a sandbox's URL
 #   thinair logs <name>             dev server output
 #   thinair ls                      list your sandboxes and when they expire
-#   thinair sh <name> [cmd...]      shell (or run a command) inside it
+#   thinair sh <name> [cmd...]      shell (or run a command) inside a Linux sandbox
 #   thinair cp <src> <dst>          copy files; prefix sandbox paths with name:
 #   thinair push <name> [dir]       copy a directory (default .) to /work/<basename>
 #   thinair extend <name> <ttl>     push the shutdown time out
 #   thinair down <name>             delete it now
 #
-# Sandboxes get the public internet (80/443) and cliproxy, never the LAN or
-# cluster services, and hold no secrets. Installed into the fleet at
+# All of it runs on the thinair-vm node. It reaches the public internet (80/443),
+# plus cliproxy from Linux sandboxes, never the LAN. No secrets. Installed into the fleet at
 # ~/.local/bin/thinair; source of truth is homeops scripts/thinair.
 set -euo pipefail
 NS=thinair
 POOL=${THINAIR_POOL:-dev}
 [ "${THINAIR_NS:-}" ] && NS=$THINAIR_NS
 K=(kubectl -n "$NS")
+V=(kubectl -n thinair-vm)
+STATE=$HOME/.cache/thinair
+
+# Point K at the namespace that holds this claim.
+locate() {
+  "${K[@]}" get sandboxclaim "$1" >/dev/null 2>&1 && return
+  "${V[@]}" get sandboxclaim "$1" >/dev/null 2>&1 && { K=("${V[@]}"); return; }
+  echo "no sandbox or VM called $1 (thinair ls)" >&2; exit 1
+}
+need_adb() {
+  command -v adb >/dev/null && return
+  local d=$HOME/.local/share/platform-tools os; os=$(uname -s | tr '[:upper:]' '[:lower:]')
+  if [ ! -x "$d/adb" ]; then
+    mkdir -p "$d"; curl -fsSL -o "$d/pt.zip" "https://dl.google.com/android/repository/platform-tools-latest-$os.zip"
+    python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],"wb").write(z.read("platform-tools/adb"))' "$d/pt.zip" "$d/adb"
+    chmod 755 "$d/adb"
+  fi
+  PATH=$d:$PATH
+}
+# forward <pod> <port>: background port-forward, sets PORT and FPID
+forward() {
+  local log; log=$(mktemp)
+  "${V[@]}" port-forward "pod/$1" ":$2" >"$log" 2>&1 </dev/null & FPID=$!
+  PORT=""
+  for _ in $(seq 1 50); do
+    PORT=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\).*/\1/p' "$log" | head -1); [ -n "$PORT" ] && break; sleep 0.2
+  done
+  unlink "$log"; [ -n "$PORT" ] || { echo "could not reach $1:$2" >&2; exit 1; }
+}
+# Reuse `thinair connect` when it is alive, else connect for this command only.
+with_adb() {
+  need_adb
+  if [ -f "$STATE/$1" ] && read -r PORT FPID <"$STATE/$1" && kill -0 "$FPID" 2>/dev/null; then ONCE=""; else forward "$(pod_of "$1")" 5555; ONCE=1; fi
+  SERIAL=127.0.0.1:$PORT
+  [ -z "$ONCE" ] || trap 'adb disconnect "$SERIAL" >/dev/null 2>&1; kill "$FPID" 2>/dev/null' EXIT
+  adb connect "$SERIAL" >/dev/null
+  adb -s "$SERIAL" wait-for-device
+}
 
 ttl_to_time() { # 24h | 90m | 2d -> RFC3339 UTC
   local t=$1 n=${1%[smhd]} u=${1: -1} s
@@ -32,8 +76,8 @@ ttl_to_time() { # 24h | 90m | 2d -> RFC3339 UTC
 }
 
 pod_of() { # claim name -> running pod (the claimed Sandbox's pod has its name)
-  local i p
-  for i in $(seq 1 90); do
+  local p
+  for _ in $(seq 1 90); do
     p=$("${K[@]}" get sandboxclaim "$1" -o jsonpath='{.status.sandbox.name}' 2>/dev/null || true)
     if [ -n "$p" ] && [ "$("${K[@]}" get pod "$p" -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ]; then echo "$p"; return; fi
     sleep 2
@@ -68,6 +112,48 @@ EOF
   fi
   echo "$name"
   echo "ready: pod $p ($POOL, expires in $ttl). thinair sh $name" >&2
+  ;;
+phone | tablet | mac)
+  pool=$cmd name="" ttl=2h
+  while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; *) name=$1; shift ;; esac; done
+  name=${name:-$pool-$(date +%H%M%S)}
+  "${V[@]}" apply -f - >/dev/null <<EOF
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata:
+  name: $name
+  labels:
+    thinair.iacob.uk/owner: "$(hostname)"
+spec:
+  warmPoolRef:
+    name: $pool
+  lifecycle:
+    shutdownPolicy: Delete
+    shutdownTime: "$(ttl_to_time "$ttl")"
+EOF
+  K=("${V[@]}"); p=$(pod_of "$name")
+  "${V[@]}" wait --for=condition=Ready "pod/$p" --timeout=6m >/dev/null || { echo "$name did not boot" >&2; exit 1; }
+  echo "$name"
+  if [ "$pool" = mac ]; then echo "https://8006-$p.iacob.uk"; else echo "https://6080-$p.iacob.uk/vnc.html?autoconnect=1&resize=scale"; fi
+  echo "expires in $ttl; remove it now with: thinair down $name" >&2
+  ;;
+adb) K=("${V[@]}"); n=$1; shift; with_adb "$n"; adb -s "$SERIAL" "$@" ;;
+connect)
+  K=("${V[@]}"); need_adb; mkdir -p "$STATE"
+  if [ -f "$STATE/$1" ] && read -r PORT FPID <"$STATE/$1" && kill -0 "$FPID" 2>/dev/null; then :; else
+    forward "$(pod_of "$1")" 5555; disown "$FPID"; echo "$PORT $FPID" >"$STATE/$1"
+  fi
+  adb connect "127.0.0.1:$PORT" >/dev/null; echo "127.0.0.1:$PORT"
+  ;;
+shot)
+  K=("${V[@]}"); f=${2:-$PWD/$1.png}; with_adb "$1"; adb -s "$SERIAL" exec-out screencap -p >"$f"; echo "$f"
+  ;;
+ssh)
+  K=("${V[@]}"); n=$1; shift; forward "$(pod_of "$n")" 22
+  ask=$(mktemp); printf '#!/bin/sh\necho admin\n' >"$ask"; chmod 700 "$ask"
+  trap 'unlink "$ask"; kill "$FPID" 2>/dev/null' EXIT
+  SSH_ASKPASS=$ask SSH_ASKPASS_REQUIRE=force ssh -p "$PORT" -o LogLevel=ERROR -o PubkeyAuthentication=no \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null admin@127.0.0.1 "$@"
   ;;
 url)
   echo "https://${2:-3000}-$(pod_of "$1").iacob.uk"
@@ -109,7 +195,7 @@ if [ $# -gt 0 ]; then exec "$@"; else exec "$pm" run dev; fi
 EOS
   "${K[@]}" exec -i "$p" -- bash -lc 'nohup setsid /work/run-dev.sh "$@" >/work/dev.log 2>&1 </dev/null &' _ "$sub" "$port" ${run[@]+"${run[@]}"}
   echo "$name: installing and starting (thinair logs $name)" >&2
-  for i in $(seq 1 150); do
+  for _ in $(seq 1 150); do
     if "${K[@]}" exec -i "$p" -- bash -c "exec 3<>/dev/tcp/\$(hostname -i | cut -d' ' -f1)/$port" 2>/dev/null; then
       echo "https://$port-$p.iacob.uk"
       echo "expires in $ttl; remove it now with: thinair down $name" >&2
@@ -122,6 +208,7 @@ EOS
   ;;
 ls)
   "${K[@]}" get sandboxclaims -o custom-columns='NAME:.metadata.name,OWNER:.metadata.labels.thinair\.iacob\.uk/owner,EXPIRES:.spec.lifecycle.shutdownTime,AGE:.metadata.creationTimestamp'
+  "${V[@]}" get --no-headers sandboxclaims -o custom-columns='NAME:.metadata.name,OWNER:.metadata.labels.thinair\.iacob\.uk/owner,EXPIRES:.spec.lifecycle.shutdownTime,AGE:.metadata.creationTimestamp' 2>/dev/null || true
   ;;
 sh)
   name=$1; shift; p=$(pod_of "$name")
@@ -142,13 +229,16 @@ push)
   echo "/work/$base"
   ;;
 extend)
+  locate "$1"
   "${K[@]}" patch sandboxclaim "$1" --type=merge -p "{\"spec\":{\"lifecycle\":{\"shutdownTime\":\"$(ttl_to_time "$2")\"}}}" >/dev/null
   echo "$1 now expires $(ttl_to_time "$2")"
   ;;
 down)
+  locate "$1"
+  if [ -f "$STATE/$1" ]; then read -r _ FPID <"$STATE/$1"; kill "$FPID" 2>/dev/null || true; unlink "$STATE/$1"; fi
   "${K[@]}" delete sandboxclaim "$1" --wait=false
   ;;
 *)
-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
   ;;
 esac

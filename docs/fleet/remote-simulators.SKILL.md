@@ -1,43 +1,68 @@
 ---
 name: remote-simulators
-description: Run a throwaway Android emulator (phone or tablet) or find out where iOS simulators run. Use for "run the android emulator", "test on android", "open the emulator", "adb connect", "check it on a tablet", "ios simulator" or "test the app on a phone". Not for building APKs.
+description: Boot a throwaway Android phone, Android tablet or macOS VM, or run a dev server at an internal URL. Use for "run the android emulator", "test on android", "adb connect", "check it on a tablet", "I need a mac", "test in Safari", "run the dev server", "give me a preview URL". Not for building APKs.
 ---
 
-# Simulators and emulators
+# Throwaway VMs: `thinair`
 
-| You need | Where it runs | How |
-| --- | --- | --- |
-| Android phone or tablet | the T3OS worker (a VM with KVM) | `droid`, below |
-| iOS, iPadOS | Andrei's Mac only | a thread on the Mac, with the T3 device tools |
-| A web page at phone size | any worker | headless Chrome with a mobile viewport; no emulator needed |
+Every worker and the Mac have `thinair`. Everything it starts runs in the home
+cluster, gets a live URL (open it on the home network, Authentik login) and
+deletes itself at its ttl. Always run `thinair down NAME` when you finish.
 
-Alpha and gamma have no `/dev/kvm`, so `droid` does not work there. Hand the Android
-part to a thread on the T3OS worker. Do not start an emulator on the cluster, on
-devbox (retired) or at `android.iacob.uk` (gone).
+| You need | Command |
+| --- | --- |
+| Android 14 phone | `thinair phone mytask` |
+| Android 14 tablet | `thinair tablet mytask` |
+| macOS 14 | `thinair mac mytask` |
+| A dev server with a URL | `thinair dev path/to/app` |
+| A clean Linux box | `thinair up mytask`, then `thinair sh mytask 'cmd'` |
+| iOS, iPadOS simulator | not here: a thread on Andrei's Mac, with the T3 device tools |
+| A page at phone width | headless Chrome with a mobile viewport; no VM needed |
 
-## Android with droid
+`phone`, `tablet` and `mac` print the VM's name, then its live screen URL. Give the
+URL to the user so they can watch. Default ttl 2h (`--ttl 30m`, `thinair extend NAME 2h`).
+
+## Android
 
 ```bash
-s=$(droid up mytask --device tablet --ttl 1h)   # phone (default), tablet or small
-droid adb mytask install path/to/app.apk
-droid adb mytask reverse tcp:8081 tcp:8081      # Metro/Expo on this machine
-droid shot mytask out.png                       # then look at the picture
-droid down mytask                               # always, when you finish
+thinair phone mytask
+thinair adb mytask install app.apk
+thinair adb mytask shell monkey -p com.example.app 1
+thinair shot mytask out.png            # then look at the picture
+serial=$(thinair connect mytask)       # keeps adb connected, for agent-device,
+adb -s "$serial" reverse tcp:8081 tcp:8081   # Metro/Expo on this machine
+thinair down mytask
 ```
 
-- `droid up` prints the adb serial. The emulator is Android 16 (API 36), headless,
-  freshly wiped, and deletes itself at its ttl (2h unless you say otherwise).
-- At most 3 run at once. `droid ls` shows them. Only stop the ones you started.
-- To tap and type, use agent-device with that serial:
-  `agent-device open <package> --platform android --serial $s`, then `snapshot -i`,
-  `press @e3`, `fill @e5 "text"`, `screenshot out.png`. `agent-device help` lists the rest.
-- Report what you saw with a screenshot, not from the code alone.
+After `connect`, `agent-device --platform android --serial "$serial"` works too.
+If `adb` is missing, it is in `~/.local/share/platform-tools`.
 
-## iOS
+## macOS
 
-Apple allows macOS and its simulators only on Apple hardware, so there is none on the
-servers. In a thread on the Mac, use `device_list`, then `device_open`. From a worker,
-say that the iOS check needs the Mac and leave it for a Mac thread.
+```bash
+thinair mac mytask                     # ends when SSH answers
+thinair ssh mytask 'sw_vers'
+thinair ssh mytask 'cat > /tmp/a.sh' < a.sh
+thinair down mytask
+```
 
-A throwaway macOS desktop (not a simulator) also exists on the Mac: `macvm up`,
-`macvm sh <name> <cmd>`, `macvm down <name>`. It has no Xcode.
+User `admin`, password `admin`, Intel (x86_64) macOS, no GPU acceleration: fine for
+Safari, shell scripts, x86_64 or universal apps and installers. It cannot run
+arm64-only apps, and there is no Xcode or iOS simulator in it.
+
+## Dev servers
+
+```bash
+thinair dev .                          # installs, runs `dev`, prints https://3000-dev-xxxxx.iacob.uk
+thinair dev apps/web --port 5173 --env .env.local
+thinair dev . -- sh -c 'npm run build && npm start'   # production build
+thinair logs NAME
+```
+
+Git-ignored files are not copied, so pass an env file with `--env` when the app
+needs one. The server must listen on 0.0.0.0.
+
+## Limits
+
+VMs reach the public internet on 80/443 only: no LAN, no cluster services. Put no
+secrets in them. A few run at once; `thinair ls` shows them. Only stop your own.

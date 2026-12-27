@@ -1,0 +1,10 @@
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: vms
+spec:
+  hard:
+    pods: "6"
+    requests.memory: 38Gi
+    requests.thinair.iacob.uk/kvm: "6"
