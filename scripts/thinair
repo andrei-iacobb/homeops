@@ -4,6 +4,11 @@
 # a pre-booted pod is handed over in seconds and deleted at its shutdown time.
 #
 #   thinair up [name] [--ttl 24h]   claim a sandbox (prints its name)
+#   thinair dev [dir] [--port 3000] [--ttl 4h] [--env FILE] [-- cmd...]
+#                                   run dir's dev server in a fresh sandbox and
+#                                   print its URL; gone when the ttl runs out
+#   thinair url <name> [port]       print a sandbox's URL
+#   thinair logs <name>             dev server output
 #   thinair ls                      list your sandboxes and when they expire
 #   thinair sh <name> [cmd...]      shell (or run a command) inside it
 #   thinair cp <src> <dst>          copy files; prefix sandbox paths with name:
@@ -41,7 +46,7 @@ case $cmd in
 up)
   name=""; ttl=24h
   while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; --pool) POOL=$2; shift 2 ;; *) name=$1; shift ;; esac; done
-  [ -z "$name" ] && name="ta-$(hostname | cut -d- -f1)-$(date +%m%d%H%M%S)"
+  [ -z "$name" ] && name="ta-$(hostname | cut -d- -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')-$(date +%m%d%H%M%S)"
   "${K[@]}" apply -f - >/dev/null <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxClaim
@@ -63,6 +68,57 @@ EOF
   fi
   echo "$name"
   echo "ready: pod $p ($POOL, expires in $ttl). thinair sh $name" >&2
+  ;;
+url)
+  echo "https://${2:-3000}-$(pod_of "$1").iacob.uk"
+  ;;
+logs)
+  exec "${K[@]}" exec -i "$(pod_of "$1")" -- tail -n "${2:-80}" /work/dev.log
+  ;;
+dev)
+  dir=. port=3000 ttl=4h envfile="" run=()
+  while [ $# -gt 0 ]; do case $1 in
+    --port) port=$2; shift 2 ;; --ttl) ttl=$2; shift 2 ;; --env) envfile=$2; shift 2 ;;
+    --) shift; run=("$@"); break ;; *) dir=$1; shift ;; esac; done
+  [ -z "$envfile" ] || [ -f "$envfile" ] || { echo "no such env file: $envfile" >&2; exit 2; }
+  dir=$(cd "$dir" && pwd); root=$(git -C "$dir" rev-parse --show-toplevel)
+  sub=${dir#"$root"}; sub=${sub#/}
+  name=$("$0" up --ttl "$ttl"); p=$(pod_of "$name")
+  # Tracked and new files only: ignored files (.env, node_modules) stay here.
+  # Name an env file with --env when the app needs one.
+  (cd "$root" && git ls-files -coz --exclude-standard |
+    while IFS= read -r -d '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
+    tar --null -T - -czf -) | "${K[@]}" exec -i "$p" -- bash -c 'mkdir -p /work/app && tar -C /work/app -xzf -'
+  if [ -n "$envfile" ]; then
+    "${K[@]}" exec -i "$p" -- bash -c 'umask 077; cat > "/work/app/$1/.env.local"' _ "$sub" <"$envfile"
+  fi
+  "${K[@]}" exec -i "$p" -- bash -c 'cat > /work/run-dev.sh; chmod +x /work/run-dev.sh' <<'EOS'
+#!/usr/bin/env bash
+# run-dev.sh <subdir> <port> [cmd...]
+set -eu
+cd /work/app; sub=$1 port=$2; shift 2
+export PORT=$port HOST=0.0.0.0 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1 CI=1
+pm=npm
+for d in . "$sub"; do
+  if [ -f "$d/pnpm-lock.yaml" ]; then pm=pnpm; elif [ -f "$d/bun.lock" ] || [ -f "$d/bun.lockb" ]; then pm=bun; elif [ -f "$d/yarn.lock" ]; then pm=yarn; fi
+done
+[ -f package.json ] || cd "./$sub"
+echo "installing with $pm"; "$pm" install
+cd "/work/app/$sub"
+if [ $# -gt 0 ]; then exec "$@"; else exec "$pm" run dev; fi
+EOS
+  "${K[@]}" exec -i "$p" -- bash -lc 'nohup setsid /work/run-dev.sh "$@" >/work/dev.log 2>&1 </dev/null &' _ "$sub" "$port" ${run[@]+"${run[@]}"}
+  echo "$name: installing and starting (thinair logs $name)" >&2
+  for i in $(seq 1 150); do
+    if "${K[@]}" exec -i "$p" -- bash -c "exec 3<>/dev/tcp/\$(hostname -i | cut -d' ' -f1)/$port" 2>/dev/null; then
+      echo "https://$port-$p.iacob.uk"
+      echo "expires in $ttl; remove it now with: thinair down $name" >&2
+      exit 0
+    fi
+    sleep 2
+  done
+  echo "nothing listening on 0.0.0.0:$port yet; last output:" >&2
+  "$0" logs "$name" 30 >&2; exit 1
   ;;
 ls)
   "${K[@]}" get sandboxclaims -o custom-columns='NAME:.metadata.name,OWNER:.metadata.labels.thinair\.iacob\.uk/owner,EXPIRES:.spec.lifecycle.shutdownTime,AGE:.metadata.creationTimestamp'
@@ -93,6 +149,6 @@ down)
   "${K[@]}" delete sandboxclaim "$1" --wait=false
   ;;
 *)
-  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
   ;;
 esac

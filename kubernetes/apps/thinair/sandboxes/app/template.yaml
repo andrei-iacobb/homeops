@@ -12,6 +12,9 @@ spec:
   networkPolicyManagement: Unmanaged # ../../network-policies.yaml (Cilium)
   envVarsInjectionPolicy: Allowed
   failedPodPolicy: Recreate
+  # Headless Service per sandbox, named after it: devports proxies
+  # https://<port>-<sandbox>.iacob.uk to it. Removed with the sandbox.
+  service: true
   podTemplate:
     metadata:
       labels:
