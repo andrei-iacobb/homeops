@@ -1,0 +1,12 @@
+---
+# Cache of paid Vehicle Data Global lookups + AI analysis, one JSON per VRM.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vehicle-check-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: openebs-hostpath
+  resources:
+    requests:
+      storage: 1Gi

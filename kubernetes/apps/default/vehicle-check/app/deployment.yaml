@@ -1,0 +1,117 @@
+---
+# vehicle-check: UK vehicle lookup API (Vehicle Data Global data + AI buyer's
+# analysis via cliproxy). JSON, HTML or PDF; PDFs rendered by the Gotenberg
+# sidecar on localhost. Single stdlib Python file from a ConfigMap.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vehicle-check
+  labels:
+    app: vehicle-check
+    app.kubernetes.io/name: vehicle-check
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: vehicle-check
+  template:
+    metadata:
+      labels:
+        app: vehicle-check
+        app.kubernetes.io/name: vehicle-check
+      annotations:
+        reloader.stakater.com/auto: "true"
+    spec:
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: app
+          image: ghcr.io/andrei-iacobb/patched/python:3.15.2-slim-p20261207@sha256:8753503cc339257a05b3c86d747e584aa1d2438d3ab93960970ee1abea81d470
+          command: ["python3", "-I", "/app/app.py"]
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: TZ
+              value: Europe/London
+            - name: PORT
+              value: "8080"
+            - name: CACHE_DIR
+              value: /data
+            - name: CACHE_TTL_DAYS
+              value: "7"
+            - name: LLM_BASE_URL
+              value: http://cliproxy.code.svc.cluster.local:8317
+            - name: LLM_MODEL
+              value: claude-sonnet-5-6
+            - name: GOTENBERG_URL
+              value: http://127.0.0.1:3000
+          envFrom:
+            - secretRef:
+                name: vehicle-check-secret
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 48Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+        - name: gotenberg
+          image: docker.io/gotenberg/gotenberg:8.40.0-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd
+          args:
+            - gotenberg
+            - --api-port=3000
+            - --chromium-auto-start=false
+            - --chromium-deny-private-ips=true
+          securityContext:
+            runAsUser: 1001
+            runAsGroup: 1001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 1Gi
+      volumes:
+        - name: app
+          configMap:
+            name: vehicle-check-code
+        - name: data
+          persistentVolumeClaim:
+            claimName: vehicle-check-data
+        - name: tmp
+          emptyDir: {}

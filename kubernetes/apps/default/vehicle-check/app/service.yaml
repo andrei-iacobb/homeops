@@ -1,0 +1,21 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vehicle-check
+  labels:
+    app: vehicle-check
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: Vehicle Check
+    gethomepage.dev/group: Tools
+    gethomepage.dev/icon: mdi-car-search
+    gethomepage.dev/href: https://vehicle.iacob.uk
+    gethomepage.dev/description: UK reg lookup, faults and price
+spec:
+  selector:
+    app: vehicle-check
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

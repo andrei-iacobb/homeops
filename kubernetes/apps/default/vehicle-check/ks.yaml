@@ -1,0 +1,27 @@
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: vehicle-check
+spec:
+  interval: 1h
+  path: ./kubernetes/apps/default/vehicle-check/app
+  postBuild:
+    substitute:
+      APP: vehicle-check
+      APP_PVC: vehicle-check-data
+      VOLSYNC_SCHEDULE: "35 4 * * *"
+      MOVER_UID: "1000"
+      MOVER_GID: "1000"
+    substituteFrom:
+      - name: cluster-secrets
+        kind: Secret
+      - name: volsync-secret
+        kind: Secret
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  targetNamespace: default
+  wait: false
