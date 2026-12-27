@@ -3,24 +3,25 @@
 
 GET /                    website: registration box only
 GET /report?reg=<VRM>    PDF report (rendered by a Gotenberg sidecar), no auth
-GET /v1/check/<VRM>      JSON report, needs "Authorization: Bearer <cliproxy key>"
+GET /v1/check/<VRM>      JSON report (curl)
     &refresh=1   force a new paid Vehicle Data Global lookup (ignores cache)
     &ai=0        skip the AI analysis (faults, checklist, price view)
     &raw=1       include the raw VDG payloads
-GET /v1/vehicles         every stored reg (same auth)
+GET /v1/vehicles         every stored reg
 GET /healthz             liveness, free
 
 Every paid lookup is stored in SQLite (DB_PATH) and kept forever, so a reg is
 never bought twice; refresh=1 buys a new lookup and keeps the old one as history.
 
-The JSON API accepts the same key used for cliproxy (LLM_API_KEY), or API_TOKENS if set.
+No client auth: the route is internal-only (envoy-internal, *.iacob.uk).
+LLM_API_KEY is vehicle-check's own cliproxy key, used only for its model calls.
 
 Data: Vehicle Data Global r2 packages (paid per call, cached per VRM on disk).
 AI:   an OpenAI-compatible chat endpoint (cliproxy) adds common engine/model
       faults, a buying checklist and a price view. That part is general model
       knowledge, not lookup data, and is labelled as such.
 """
-import base64, datetime as dt, glob, sqlite3, hashlib, hmac, html, json, os, re, subprocess, sys, tempfile, threading, time, traceback, uuid
+import base64, datetime as dt, glob, sqlite3, html, json, os, re, subprocess, sys, tempfile, threading, time, traceback, uuid
 import urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,7 +29,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("PORT", "8080"))
 VDG_API_KEY = os.environ.get("VDG_API_KEY", "")
 VDG_BASE_URL = os.environ.get("VDG_BASE_URL", "https://uk.api.vehicledataglobal.com/r2/lookup")
-API_TOKENS = [t.strip() for t in os.environ.get("API_TOKENS", "").split(",") if t.strip()]
 LLM_BASE_URL = os.environ.get("LLM_BASE_URL", "").rstrip("/")
 LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 LLM_MODEL = os.environ.get("LLM_MODEL", "claude-sonnet-5-6")
@@ -912,13 +912,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def authed(self):
-        # JSON API only: Bearer header with the cliproxy key (or API_TOKENS if set).
-        h = self.headers.get("Authorization", "")
-        tok = h[7:].strip() if h.lower().startswith("bearer ") else ""
-        valid = API_TOKENS or ([LLM_API_KEY] if LLM_API_KEY else [])
-        return bool(tok) and any(hmac.compare_digest(tok.encode(), t.encode()) for t in valid)
-
     def report(self, vrm, refresh=False, want_ai=True):
         with vrm_lock(vrm):
             data = lookup(vrm, refresh)
@@ -940,8 +933,6 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/":
             return self.send(200, INDEX, "text/html; charset=utf-8")
         if u.path == "/v1/vehicles":
-            if not self.authed():
-                return self.send(401, {"error": "unauthorised: send Authorization: Bearer <cliproxy key>"}, extra={"WWW-Authenticate": "Bearer"})
             return self.send(200, list_vehicles())
         web = u.path == "/report"
         mm = None if web else re.fullmatch(r"/v1/check/([^/]+)", u.path)
@@ -951,8 +942,6 @@ class Handler(BaseHTTPRequestHandler):
         vrm = re.sub(r"\s+", "", raw_vrm).upper()
         if not VRM_RE.match(vrm):
             return self.send(400, {"error": "invalid registration"})
-        if not web and not self.authed():
-            return self.send(401, {"error": "unauthorised: send Authorization: Bearer <cliproxy key>"}, extra={"WWW-Authenticate": "Bearer"})
         try:
             if web:  # website: reg in, PDF out; never forces a paid refresh
                 data, report, ai = self.report(vrm)
