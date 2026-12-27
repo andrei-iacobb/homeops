@@ -60,7 +60,7 @@ up)
   for _ in $(seq 1 90); do
     # boot_completed comes too early: also wait until the home screen is drawn.
     # A blank screen compresses to about 15 KB, a drawn one to several hundred.
-    if adb -s "$s" shell 'getprop sys.boot_completed; dumpsys window | grep mCurrentFocus' 2>/dev/null | grep -q Launcher &&
+    if adb -s "$s" shell 'getprop sys.boot_completed; dumpsys window | grep mCurrentFocus' 2>/dev/null | grep Launcher >/dev/null &&
       [ "$(adb -s "$s" exec-out screencap -p 2>/dev/null | wc -c)" -gt 100000 ]; then
       echo "$s"; echo "$name ready, expires in $ttl. droid down $name when done" >&2; exit 0
     fi
