@@ -56,6 +56,7 @@ need_adb() {
     python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],"wb").write(z.read("platform-tools/adb"))' "$d/pt.zip" "$d/adb"
     chmod 755 "$d/adb"
   fi
+  ln -sf "$d/adb" "$(dirname "$0")/adb" 2>/dev/null || true # next to thinair, so on PATH
   PATH=$d:$PATH
 }
 # forward <pod> <port>: background port-forward, sets PORT and FPID
@@ -204,13 +205,17 @@ echo "installing with $pm"; "$pm" install
 cd "/work/app/$sub"
 if [ $# -gt 0 ]; then exec "$@"; else exec "$pm" run dev; fi
 EOS
-  "${K[@]}" exec -i "$p" -- bash -lc 'nohup setsid /work/run-dev.sh "$@" >/work/dev.log 2>&1 </dev/null &' _ "$sub" "$port" ${run[@]+"${run[@]}"}
+  "${K[@]}" exec -i "$p" -- bash -lc 'rm -f /work/dev.exit; nohup setsid bash -c "/work/run-dev.sh \"\$@\"; echo \$? >/work/dev.exit" _ "$@" >/work/dev.log 2>&1 </dev/null &' _ "$sub" "$port" ${run[@]+"${run[@]}"}
   echo "$name: installing and starting (thinair logs $name)" >&2
   for _ in $(seq 1 150); do
     if "${K[@]}" exec -i "$p" -- bash -c "exec 3<>/dev/tcp/\$(hostname -i | cut -d' ' -f1)/$port" 2>/dev/null; then
       echo "https://$port-$p.iacob.uk"
       echo "expires in $ttl; remove it now with: thinair down $name" >&2
       exit 0
+    fi
+    if "${K[@]}" exec -i "$p" -- test -e /work/dev.exit 2>/dev/null; then
+      echo "the server stopped; last output ($name is still up: thinair sh $name):" >&2
+      "$0" logs "$name" 30 >&2; exit 1
     fi
     sleep 2
   done

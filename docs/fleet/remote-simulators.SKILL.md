@@ -34,8 +34,14 @@ adb -s "$serial" reverse tcp:8081 tcp:8081   # Metro/Expo on this machine
 thinair down mytask
 ```
 
-After `connect`, `agent-device --platform android --serial "$serial"` works too.
-If `adb` is missing, it is in `~/.local/share/platform-tools`.
+`thinair` puts `adb` on PATH the first time it needs it. To tap by label instead of
+coordinates, use agent-device after `connect`:
+
+```bash
+export AGENT_DEVICE_STATE_DIR=/tmp/agent-device-$(id -u); mkdir -p -m 700 "$AGENT_DEVICE_STATE_DIR"
+npx -y agent-device@latest open settings --platform android --serial "$serial"
+npx -y agent-device@latest snapshot -i --platform android --serial "$serial"
+```
 
 ## macOS
 
