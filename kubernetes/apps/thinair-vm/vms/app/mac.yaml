@@ -1,0 +1,129 @@
+---
+# macOS 14 (Intel). Boots a copy-on-write clone of one installed golden image
+# that lives on the thinair-vm node; docs/fleet/macos-golden.md rebuilds it.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: macos-golden
+spec:
+  capacity:
+    storage: 80Gi
+  accessModes: ["ReadOnlyMany"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: thinair-vm
+    name: macos-golden
+  local:
+    path: /var/openebs/local/macos-golden/14
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: thinair.iacob.uk/vm-host
+              operator: In
+              values: ["true"]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: macos-golden
+spec:
+  accessModes: ["ReadOnlyMany"]
+  storageClassName: ""
+  volumeName: macos-golden
+  resources:
+    requests:
+      storage: 80Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: mac
+spec:
+  networkPolicyManagement: Unmanaged # ../../network-policies.yaml (Cilium)
+  envVarsInjectionPolicy: Disallowed
+  failedPodPolicy: Recreate
+  service: true
+  podTemplate:
+    metadata:
+      labels:
+        thinair.iacob.uk/template: mac
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: fleet
+      terminationGracePeriodSeconds: 5
+      nodeSelector:
+        thinair.iacob.uk/vm-host: "true"
+      tolerations:
+        - key: thinair.iacob.uk/vm-host
+          operator: Exists
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1300
+        runAsGroup: 1301
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vm
+          image: docker.io/qemux/qemu:7.50@sha256:e7f6fda52503a546fd649670ba46e4bc23dc6dcef275bc3fac48877fbbc430df
+          command: ["bash", "/start/mac-start.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # SSH answers, so the system is up.
+          startupProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - exec 3<>/dev/tcp/127.0.0.1/2222 && read -r -t 4 line <&3 && [[ $line == SSH-* ]]
+            periodSeconds: 3
+            timeoutSeconds: 5
+            failureThreshold: 120
+          resources:
+            requests:
+              cpu: "1"
+              memory: 9Gi
+              thinair.iacob.uk/kvm: "1"
+            limits:
+              cpu: "6"
+              memory: 10Gi
+              thinair.iacob.uk/kvm: "1"
+          volumeMounts:
+            - name: start
+              mountPath: /start
+            - name: golden
+              mountPath: /golden
+              readOnly: true
+            - name: qemu
+              mountPath: /qemu
+              readOnly: true
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: start
+          configMap:
+            name: mac-start
+        - name: golden
+          persistentVolumeClaim:
+            claimName: macos-golden
+            readOnly: true
+        - name: qemu
+          image:
+            reference: docker.io/qemux/qemu-macos:latest@sha256:af64297171228f27d5f616249e18f6ad5e2fbc79c1cc517252521e8bcd8eadaa
+            pullPolicy: IfNotPresent
+        - name: data
+          emptyDir:
+            sizeLimit: 40Gi
+---
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: mac
+spec:
+  replicas: 0
+  sandboxTemplateRef:
+    name: mac

@@ -44,12 +44,16 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          readinessProbe:
+          # Booted and the home screen is drawn: a black screen is a tiny PNG.
+          startupProbe:
             exec:
-              command: ["sh", "-c", "adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1"]
-            periodSeconds: 5
-            timeoutSeconds: 5
-            failureThreshold: 60
+              command:
+                - sh
+                - -c
+                - adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1 && [ "$(adb -s emulator-5554 exec-out screencap -p | wc -c)" -gt 100000 ]
+            periodSeconds: 3
+            timeoutSeconds: 10
+            failureThreshold: 100
           resources:
             requests:
               cpu: 500m
@@ -130,12 +134,16 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          readinessProbe:
+          # Booted and the home screen is drawn: a black screen is a tiny PNG.
+          startupProbe:
             exec:
-              command: ["sh", "-c", "adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1"]
-            periodSeconds: 5
-            timeoutSeconds: 5
-            failureThreshold: 60
+              command:
+                - sh
+                - -c
+                - adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1 && [ "$(adb -s emulator-5554 exec-out screencap -p | wc -c)" -gt 100000 ]
+            periodSeconds: 3
+            timeoutSeconds: 10
+            failureThreshold: 100
           resources:
             requests:
               cpu: 500m

@@ -33,11 +33,20 @@ K=(kubectl -n "$NS")
 V=(kubectl -n thinair-vm)
 STATE=$HOME/.cache/thinair
 
-# Point K at the namespace that holds this claim.
+# VM names start with their kind; "mytask" also finds phone-mytask and so on.
+vm_name() {
+  local k n
+  for k in "" phone- tablet- mac-; do
+    n=$k$1; "${V[@]}" get sandboxclaim "$n" >/dev/null 2>&1 && { echo "$n"; return; }
+  done
+  echo "no VM called $1 (thinair ls)" >&2; exit 1
+}
+# Point K and NAME at the namespace that holds this claim.
 locate() {
-  "${K[@]}" get sandboxclaim "$1" >/dev/null 2>&1 && return
-  "${V[@]}" get sandboxclaim "$1" >/dev/null 2>&1 && { K=("${V[@]}"); return; }
-  echo "no sandbox or VM called $1 (thinair ls)" >&2; exit 1
+  NAME=$1
+  "${K[@]}" get sandboxclaim "$NAME" >/dev/null 2>&1 && return
+  NAME=dev-$1; "${K[@]}" get sandboxclaim "$NAME" >/dev/null 2>&1 && return
+  NAME=$(vm_name "$1"); K=("${V[@]}")
 }
 need_adb() {
   command -v adb >/dev/null && return
@@ -77,6 +86,7 @@ ttl_to_time() { # 24h | 90m | 2d -> RFC3339 UTC
 
 pod_of() { # claim name -> running pod (the claimed Sandbox's pod has its name)
   local p
+  "${K[@]}" get sandboxclaim "$1" >/dev/null 2>&1 || set -- "dev-$1"
   for _ in $(seq 1 90); do
     p=$("${K[@]}" get sandboxclaim "$1" -o jsonpath='{.status.sandbox.name}' 2>/dev/null || true)
     if [ -n "$p" ] && [ "$("${K[@]}" get pod "$p" -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ]; then echo "$p"; return; fi
@@ -90,7 +100,8 @@ case $cmd in
 up)
   name=""; ttl=24h
   while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; --pool) POOL=$2; shift 2 ;; *) name=$1; shift ;; esac; done
-  [ -z "$name" ] && name="ta-$(hostname | cut -d- -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')-$(date +%m%d%H%M%S)"
+  [ -z "$name" ] && name="dev-$(hostname | cut -d- -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')-$(date +%m%d%H%M%S)"
+  name=$POOL-${name#"$POOL"-} # the kind comes first, so its URL works
   "${K[@]}" apply -f - >/dev/null <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxClaim
@@ -116,7 +127,7 @@ EOF
 phone | tablet | mac)
   pool=$cmd name="" ttl=2h
   while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; *) name=$1; shift ;; esac; done
-  name=${name:-$pool-$(date +%H%M%S)}
+  name=${name:-$(date +%H%M%S)}; name=$pool-${name#"$pool"-}
   "${V[@]}" apply -f - >/dev/null <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxClaim
@@ -137,19 +148,19 @@ EOF
   if [ "$pool" = mac ]; then echo "https://8006-$p.iacob.uk"; else echo "https://6080-$p.iacob.uk/vnc.html?autoconnect=1&resize=scale"; fi
   echo "expires in $ttl; remove it now with: thinair down $name" >&2
   ;;
-adb) K=("${V[@]}"); n=$1; shift; with_adb "$n"; adb -s "$SERIAL" "$@" ;;
+adb) K=("${V[@]}"); n=$(vm_name "$1"); shift; with_adb "$n"; adb -s "$SERIAL" "$@" ;;
 connect)
-  K=("${V[@]}"); need_adb; mkdir -p "$STATE"
+  K=("${V[@]}"); set -- "$(vm_name "$1")"; need_adb; mkdir -p "$STATE"
   if [ -f "$STATE/$1" ] && read -r PORT FPID <"$STATE/$1" && kill -0 "$FPID" 2>/dev/null; then :; else
     forward "$(pod_of "$1")" 5555; disown "$FPID"; echo "$PORT $FPID" >"$STATE/$1"
   fi
   adb connect "127.0.0.1:$PORT" >/dev/null; echo "127.0.0.1:$PORT"
   ;;
 shot)
-  K=("${V[@]}"); f=${2:-$PWD/$1.png}; with_adb "$1"; adb -s "$SERIAL" exec-out screencap -p >"$f"; echo "$f"
+  K=("${V[@]}"); f=${2:-$PWD/$1.png}; with_adb "$(vm_name "$1")"; adb -s "$SERIAL" exec-out screencap -p >"$f"; echo "$f"
   ;;
 ssh)
-  K=("${V[@]}"); n=$1; shift; forward "$(pod_of "$n")" 22
+  K=("${V[@]}"); n=$(vm_name "$1"); shift; forward "$(pod_of "$n")" 2222
   ask=$(mktemp); printf '#!/bin/sh\necho admin\n' >"$ask"; chmod 700 "$ask"
   trap 'unlink "$ask"; kill "$FPID" 2>/dev/null' EXIT
   SSH_ASKPASS=$ask SSH_ASKPASS_REQUIRE=force ssh -p "$PORT" -o LogLevel=ERROR -o PubkeyAuthentication=no \
@@ -229,12 +240,12 @@ push)
   echo "/work/$base"
   ;;
 extend)
-  locate "$1"
+  locate "$1"; set -- "$NAME" "${2:-}"
   "${K[@]}" patch sandboxclaim "$1" --type=merge -p "{\"spec\":{\"lifecycle\":{\"shutdownTime\":\"$(ttl_to_time "$2")\"}}}" >/dev/null
   echo "$1 now expires $(ttl_to_time "$2")"
   ;;
 down)
-  locate "$1"
+  locate "$1"; set -- "$NAME" "${2:-}"
   if [ -f "$STATE/$1" ]; then read -r _ FPID <"$STATE/$1"; kill "$FPID" 2>/dev/null || true; unlink "$STATE/$1"; fi
   "${K[@]}" delete sandboxclaim "$1" --wait=false
   ;;

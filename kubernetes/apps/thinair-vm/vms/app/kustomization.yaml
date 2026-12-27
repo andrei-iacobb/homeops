@@ -4,9 +4,13 @@ kind: Kustomization
 resources:
   - ./rbac.yaml
   - ./android.yaml
+  - ./mac.yaml
 configMapGenerator:
   - name: android-start
     files:
       - ./android-start.sh
+  - name: mac-start
+    files:
+      - ./mac-start.sh
 generatorOptions:
   disableNameSuffixHash: true
