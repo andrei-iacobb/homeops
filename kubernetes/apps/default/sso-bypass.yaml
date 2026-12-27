@@ -29,5 +29,8 @@ spec:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       name: ring-recorder
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: vehicle-check
   authorization:
     defaultAction: Allow
