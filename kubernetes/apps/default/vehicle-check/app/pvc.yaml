@@ -1,5 +1,6 @@
 ---
-# Cache of paid Vehicle Data Global lookups + AI analysis, one JSON per VRM.
+# SQLite DB of every paid Vehicle Data Global lookup + AI analysis (~0.5 MB/car),
+# plus a nightly consistent snapshot (vehicles-snapshot.db) for VolSync.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

@@ -7,7 +7,11 @@ GET /v1/check/<VRM>      JSON report, needs "Authorization: Bearer <cliproxy key
     &refresh=1   force a new paid Vehicle Data Global lookup (ignores cache)
     &ai=0        skip the AI analysis (faults, checklist, price view)
     &raw=1       include the raw VDG payloads
+GET /v1/vehicles         every stored reg (same auth)
 GET /healthz             liveness, free
+
+Every paid lookup is stored in SQLite (DB_PATH) and kept forever, so a reg is
+never bought twice; refresh=1 buys a new lookup and keeps the old one as history.
 
 The JSON API accepts the same key used for cliproxy (LLM_API_KEY), or API_TOKENS if set.
 
@@ -16,7 +20,7 @@ AI:   an OpenAI-compatible chat endpoint (cliproxy) adds common engine/model
       faults, a buying checklist and a price view. That part is general model
       knowledge, not lookup data, and is labelled as such.
 """
-import base64, datetime as dt, hashlib, hmac, html, json, os, re, subprocess, sys, tempfile, threading, time, traceback, uuid
+import base64, datetime as dt, glob, sqlite3, hashlib, hmac, html, json, os, re, subprocess, sys, tempfile, threading, time, traceback, uuid
 import urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,7 +36,9 @@ LLM_TIMEOUT = int(os.environ.get("LLM_TIMEOUT", "150"))
 GOTENBERG_URL = os.environ.get("GOTENBERG_URL", "").rstrip("/")
 CHROME_PATH = os.environ.get("CHROME_PATH", "")
 CACHE_DIR = os.environ.get("CACHE_DIR", "/data")
-CACHE_TTL_DAYS = float(os.environ.get("CACHE_TTL_DAYS", "7"))
+DB_PATH = os.environ.get("DB_PATH", os.path.join(CACHE_DIR, "vehicles.db"))
+# 0 = keep forever: a reg is only ever bought once unless refresh=1 is passed.
+CACHE_TTL_DAYS = float(os.environ.get("CACHE_TTL_DAYS", "0"))
 
 # VehicleDetailsWithImage already contains VehicleDetails + ModelDetails.
 PRIMARY = "VehicleDetailsWithImage"
@@ -124,24 +130,109 @@ def fetch_image(url):
         return None
 
 
-def cache_path(vrm):
-    return os.path.join(CACHE_DIR, f"{vrm}.json")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS lookups (
+  id          INTEGER PRIMARY KEY,
+  vrm         TEXT NOT NULL,
+  fetched_at  TEXT NOT NULL,
+  fetched_ts  REAL NOT NULL,
+  cost_gbp    REAL,
+  balance_gbp REAL,
+  title       TEXT,
+  payloads    TEXT NOT NULL,      -- raw VDG responses, JSON
+  image       BLOB,
+  image_mime  TEXT,
+  ai          TEXT,               -- AI analysis, JSON
+  ai_at       TEXT
+);
+CREATE INDEX IF NOT EXISTS lookups_vrm ON lookups (vrm, fetched_ts DESC);
+"""
+
+
+def db():
+    c = sqlite3.connect(DB_PATH, timeout=30)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def init_db():
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+    with db() as c:
+        c.execute("PRAGMA journal_mode=WAL")
+        c.executescript(SCHEMA)
+    # one-off import of the old per-VRM JSON cache files
+    for f in sorted(glob.glob(os.path.join(CACHE_DIR, "*.json"))):
+        try:
+            with open(f) as fh:
+                d = json.load(fh)
+            if not load_cache(d["vrm"]):
+                save_lookup(d)
+                log(f"imported {os.path.basename(f)} into db")
+            os.replace(f, f + ".imported")
+        except Exception as e:
+            log(f"import of {os.path.basename(f)} failed: {type(e).__name__}")
 
 
 def load_cache(vrm):
-    try:
-        with open(cache_path(vrm)) as f:
-            return json.load(f)
-    except (OSError, ValueError):
+    with db() as c:
+        row = c.execute("SELECT * FROM lookups WHERE vrm=? ORDER BY fetched_ts DESC LIMIT 1", (vrm,)).fetchone()
+    if not row:
         return None
+    return {"_id": row["id"], "vrm": row["vrm"], "fetched_at": row["fetched_at"], "fetched_ts": row["fetched_ts"],
+            "cost_gbp": row["cost_gbp"], "balance_gbp": row["balance_gbp"], "payloads": json.loads(row["payloads"]),
+            "image": {"mime": row["image_mime"], "b64": base64.b64encode(row["image"]).decode()} if row["image"] else None,
+            "ai": json.loads(row["ai"]) if row["ai"] else None}
 
 
-def save_cache(vrm, data):
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    tmp = cache_path(vrm) + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f)
-    os.replace(tmp, cache_path(vrm))
+def save_lookup(d):
+    vd = g(d, "payloads", PRIMARY, "Results", "ModelDetails", "ModelIdentification", default={})
+    title = " ".join(filter(None, [vd.get("Make"), vd.get("Model")])) or None
+    img = d.get("image")
+    with db() as c:
+        cur = c.execute(
+            "INSERT INTO lookups (vrm, fetched_at, fetched_ts, cost_gbp, balance_gbp, title, payloads, image, image_mime, ai, ai_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (d["vrm"], d["fetched_at"], d["fetched_ts"], d.get("cost_gbp"), d.get("balance_gbp"), title,
+             json.dumps(d["payloads"]), base64.b64decode(img["b64"]) if img else None, img["mime"] if img else None,
+             json.dumps(d["ai"]) if d.get("ai") else None, g(d, "ai", "_meta", "generated_at")))
+        return cur.lastrowid
+
+
+def save_ai(row_id, ai):
+    with db() as c:
+        c.execute("UPDATE lookups SET ai=?, ai_at=? WHERE id=?", (json.dumps(ai), g(ai, "_meta", "generated_at"), row_id))
+
+
+def snapshot_loop():
+    """Write a consistent copy of the DB daily at 04:00 so the VolSync backup
+    (04:35) never captures a half-written SQLite file."""
+    while True:
+        now = dt.datetime.now()
+        nxt = now.replace(hour=4, minute=0, second=0, microsecond=0)
+        if nxt <= now:
+            nxt += dt.timedelta(days=1)
+        time.sleep((nxt - now).total_seconds())
+        try:
+            dst = os.path.join(os.path.dirname(DB_PATH), "vehicles-snapshot.db")
+            if os.path.exists(dst + ".tmp"):
+                os.remove(dst + ".tmp")
+            with db() as c:
+                c.execute("VACUUM INTO ?", (dst + ".tmp",))
+            os.replace(dst + ".tmp", dst)
+            log("db snapshot written")
+        except Exception as e:
+            log(f"db snapshot failed: {type(e).__name__}: {e}")
+
+
+def list_vehicles():
+    with db() as c:
+        rows = c.execute(
+            "SELECT vrm, MAX(title) AS title, MIN(fetched_at) AS first_checked, MAX(fetched_at) AS last_fetched,"
+            " COUNT(*) AS lookups, ROUND(SUM(COALESCE(cost_gbp,0)),2) AS total_cost_gbp,"
+            " MAX(ai IS NOT NULL) AS has_ai FROM lookups GROUP BY vrm ORDER BY last_fetched DESC").fetchall()
+        total = c.execute("SELECT COUNT(DISTINCT vrm), COUNT(*), ROUND(SUM(COALESCE(cost_gbp,0)),2) FROM lookups").fetchone()
+    return {"vehicles": total[0], "lookups": total[1], "total_cost_gbp": total[2],
+            "items": [dict(r) | {"has_ai": bool(r["has_ai"])} for r in rows]}
 
 
 def lookup(vrm, refresh=False):
@@ -149,7 +240,7 @@ def lookup(vrm, refresh=False):
     cached = load_cache(vrm)
     if cached and not refresh:
         age_days = (time.time() - cached.get("fetched_ts", 0)) / 86400
-        if age_days < CACHE_TTL_DAYS:
+        if CACHE_TTL_DAYS <= 0 or age_days < CACHE_TTL_DAYS:
             cached["_cache"] = {"hit": True, "age_hours": round(age_days * 24, 1)}
             return cached
     if not VDG_API_KEY:
@@ -179,7 +270,7 @@ def lookup(vrm, refresh=False):
                             if g(p, "BillingInformation", "AccountBalance") is not None), default=None),
         "ai": None,
     }
-    save_cache(vrm, data)
+    data["_id"] = save_lookup(data)
     data["_cache"] = {"hit": False}
     return data
 
@@ -837,7 +928,7 @@ class Handler(BaseHTTPRequestHandler):
                 ai = ai_analyse(report)
                 if not ai.get("error"):
                     data["ai"] = ai
-                    save_cache(vrm, {k: v for k, v in data.items() if k != "_cache"})
+                    save_ai(data["_id"], ai)
         return data, report, (ai if want_ai else None)
 
     def do_GET(self):
@@ -848,6 +939,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if u.path == "/":
             return self.send(200, INDEX, "text/html; charset=utf-8")
+        if u.path == "/v1/vehicles":
+            if not self.authed():
+                return self.send(401, {"error": "unauthorised: send Authorization: Bearer <cliproxy key>"}, extra={"WWW-Authenticate": "Bearer"})
+            return self.send(200, list_vehicles())
         web = u.path == "/report"
         mm = None if web else re.fullmatch(r"/v1/check/([^/]+)", u.path)
         if not web and not mm:
@@ -881,6 +976,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    init_db()
+    threading.Thread(target=snapshot_loop, daemon=True).start()
     log(f"vehicle-check listening on :{PORT} model={LLM_MODEL} pdf={'gotenberg' if GOTENBERG_URL else 'chrome' if CHROME_PATH else 'none'}")
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
 

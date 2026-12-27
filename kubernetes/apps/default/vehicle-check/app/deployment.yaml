@@ -50,8 +50,9 @@ spec:
               value: "8080"
             - name: CACHE_DIR
               value: /data
+            # Every lookup is kept in SQLite at /data/vehicles.db; 0 = never re-buy.
             - name: CACHE_TTL_DAYS
-              value: "7"
+              value: "0"
             - name: LLM_BASE_URL
               value: http://cliproxy.code.svc.cluster.local:8317
             - name: LLM_MODEL
