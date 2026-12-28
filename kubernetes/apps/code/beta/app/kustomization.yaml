@@ -6,5 +6,8 @@ resources:
   - ./ocirepository.yaml
   - ./secret.sops.yaml
   - ./workspace-backup.yaml
+  - ./vm.yaml
+  - ./vm-ssh.sops.yaml
+  - ./vm-backup.yaml
 components:
   - ../../../../components/volsync
