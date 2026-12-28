@@ -42,23 +42,48 @@ http {
 NGINX
 nginx -c /data/nginx.conf
 # GET /shot.png is the VM's display: macOS hides windows from screencapture over SSH.
-cat >shot.py <<'PY'
-import http.server, json, socket
+# It also resets a boot that hangs (the boot loader does, about one time in ten).
+cat >helper.py <<'PY'
+import http.server, json, socket, threading, time
+
+def qmp(command, **arguments):
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(10)
+        s.connect("/data/qmp.sock")
+        f = s.makefile("rw")
+        f.readline()
+        for cmd in ({"execute": "qmp_capabilities"}, {"execute": command, "arguments": arguments}):
+            f.write(json.dumps(cmd) + "\n")
+            f.flush()
+            while "return" not in (reply := json.loads(f.readline())):
+                if "error" in reply:
+                    raise RuntimeError(reply["error"]["desc"])
+
+def ssh_up():
+    try:
+        with socket.create_connection(("127.0.0.1", 2222), 5) as s:
+            return s.recv(4) == b"SSH-"
+    except OSError:
+        return False
+
+def watch_boot():
+    deadline = time.monotonic() + 90
+    while not ssh_up():
+        if time.monotonic() > deadline:
+            print("no SSH after 90s, resetting", flush=True)
+            try:
+                qmp("system_reset")
+            except (OSError, RuntimeError, ValueError) as e:
+                print("reset failed:", e, flush=True)
+            deadline = time.monotonic() + 90
+        time.sleep(2)
 
 class Shot(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        with socket.socket(socket.AF_UNIX) as s:
-            s.settimeout(10)
-            s.connect("/data/qmp.sock")
-            f = s.makefile("rw")
-            f.readline()
-            for cmd in ({"execute": "qmp_capabilities"},
-                        {"execute": "screendump", "arguments": {"filename": "/data/shot.png", "format": "png"}}):
-                f.write(json.dumps(cmd) + "\n")
-                f.flush()
-                while "return" not in (r := json.loads(f.readline())):
-                    if "error" in r:
-                        return self.send_error(500, r["error"]["desc"])
+        try:
+            qmp("screendump", filename="/data/shot.png", format="png")
+        except (OSError, RuntimeError, ValueError) as e:
+            return self.send_error(500, str(e))
         with open("/data/shot.png", "rb") as png:
             body = png.read()
         self.send_response(200)
@@ -71,9 +96,10 @@ class Shot(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+threading.Thread(target=watch_boot, daemon=True).start()
 http.server.HTTPServer(("127.0.0.1", 8007), Shot).serve_forever()
 PY
-python3 -I shot.py &
+python3 -I helper.py &
 drive="cache=unsafe,aio=threads,discard=unmap,detect-zeroes=on,if=none,format=qcow2"
 # cocoon-macos's CPU: under nested KVM macOS deadlocks when it sees TSX or has to
 # measure the clock itself.
