@@ -1,10 +1,11 @@
 ---
 # Thin Air sandboxes run untrusted code. Same fence as ai-sandboxes:
-# - in: only the fleet (code namespace) and the host (kubelet probes,
-#   exec/port-forward go through the kubelet, not the pod network)
+# - in: only dev server ports (1000-65535/TCP, matching scripts/thinair and
+#   devports) from the fleet (namespace code: devports, devices console,
+#   workers) and host (kubelet probes; exec/port-forward go through CRI).
 # - out: DNS, the thinair-gw model gateway (adds the key; no key or login
-#   ever enters a sandbox) and the
-#   public internet on 80/443 - no cluster services, no LAN, no metadata.
+#   ever enters a sandbox) and the public internet on 80/443 - no cluster
+#   services, no LAN, no metadata.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -16,8 +17,18 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: code
+      toPorts:
+        - ports:
+            - port: "1000"
+              endPort: 65535
+              protocol: TCP
     - fromEntities:
         - host
+      toPorts:
+        - ports:
+            - port: "1000"
+              endPort: 65535
+              protocol: TCP
   egress:
     - toEndpoints:
         - matchLabels:

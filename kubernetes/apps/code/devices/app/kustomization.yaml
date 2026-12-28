@@ -1,0 +1,19 @@
+---
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ./rbac.yaml
+  - ./network-policy.yaml
+  - ./deployment.yaml
+  - ./service.yaml
+  - ./httproute.yaml
+configMapGenerator:
+  - name: devices-code
+    namespace: code
+    files:
+      - app.py=./resources/app.py
+      - askpass.sh=./resources/askpass.sh
+generatorOptions:
+  # Flux postBuild substitution would mangle ${...} in the Python/JS source.
+  annotations:
+    kustomize.toolkit.fluxcd.io/substitute: disabled

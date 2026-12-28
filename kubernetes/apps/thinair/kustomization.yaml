@@ -9,5 +9,6 @@ namespace: thinair
 resources:
   - ./namespace.yaml
   - ./network-policies.yaml
+  - ./quota.yaml
   - ./controller/ks.yaml
   - ./sandboxes/ks.yaml

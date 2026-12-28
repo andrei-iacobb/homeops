@@ -1,0 +1,135 @@
+---
+# Least-privilege RBAC for the devices web console (https://devices.iacob.uk).
+# No secrets, no pods/exec anywhere, no cluster-wide pod access.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: devices
+  namespace: code
+automountServiceAccountToken: false
+---
+# Manage throwaway VM SandboxClaims and reach loopback SSH (2222) / ADB (5555)
+# via pods/portforward (no pods/exec, matching thinair-vm-user).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: devices-thinair-vm
+  namespace: thinair-vm
+rules:
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxclaims"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxtemplates", "sandboxwarmpools"]
+    verbs: ["get", "list"]
+  - apiGroups: ["agents.x-k8s.io"]
+    resources: ["sandboxes"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods", "events", "resourcequotas"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: devices-thinair-vm
+  namespace: thinair-vm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: devices-thinair-vm
+subjects:
+  - kind: ServiceAccount
+    name: devices
+    namespace: code
+---
+# View, extend and stop running dev server SandboxClaims in thinair.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: devices-thinair
+  namespace: thinair
+rules:
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxclaims"]
+    verbs: ["get", "list", "patch", "delete"]
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxwarmpools"]
+    verbs: ["get", "list"]
+  - apiGroups: ["agents.x-k8s.io"]
+    resources: ["sandboxes"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods", "resourcequotas"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: devices-thinair
+  namespace: thinair
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: devices-thinair
+subjects:
+  - kind: ServiceAccount
+    name: devices
+    namespace: code
+---
+# Read-only status of alpha/gamma pods in namespace code (beta is probed via
+# its Service health endpoint, not static EndpointSlices).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: devices-code
+  namespace: code
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: devices-code
+  namespace: code
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: devices-code
+subjects:
+  - kind: ServiceAccount
+    name: devices
+    namespace: code
+---
+# Read-only pressure & capacity check on home-cluster only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: devices-node-read
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    resourceNames: ["home-cluster"]
+    verbs: ["get"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    resourceNames: ["home-cluster"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: devices-node-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: devices-node-read
+subjects:
+  - kind: ServiceAccount
+    name: devices
+    namespace: code

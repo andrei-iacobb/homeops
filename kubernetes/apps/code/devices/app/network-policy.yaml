@@ -1,0 +1,25 @@
+---
+# The devices console trusts Envoy's Authentik identity headers (stripped from
+# external clients by ClientTrafficPolicy before ext_authz runs). Block pods in
+# namespace code (and monitoring) from reaching devices:8080 directly, matching
+# code-desktop-deny, so only Envoy Gateway (namespace network) and kubelet
+# probes (host) can reach it.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: devices-intra-namespace-deny
+  namespace: code
+spec:
+  endpointSelector:
+    matchLabels:
+      app: devices
+  ingressDeny:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: code
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP

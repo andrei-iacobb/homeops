@@ -1,0 +1,111 @@
+---
+# devices: single-page web console at https://devices.iacob.uk for starting,
+# watching, extending and stopping throwaway phones, tablets, iOS simulators,
+# macOS VMs and dev servers. Single stdlib Python file from a ConfigMap; uses
+# the already-cached patched t3code-docker image so OpenSSH client (`ssh`) is
+# present alongside Python 3 with no custom image build.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devices
+  namespace: code
+  labels:
+    app: devices
+    app.kubernetes.io/name: devices
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app: devices
+  template:
+    metadata:
+      labels:
+        app: devices
+        app.kubernetes.io/name: devices
+      annotations:
+        reloader.stakater.com/auto: "true"
+    spec:
+      serviceAccountName: devices
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: ghcr.io/andrei-iacobb/patched/t3code-docker:0.28.10-p20261128@sha256:6405f1145364aef53c306e370e358e41efde308124653ade1605fb56cf627d0b
+          command: ["python3", "-I", "/app/app.py"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: TZ
+              value: Europe/London
+            - name: PORT
+              value: "8080"
+            - name: HOME
+              value: /tmp
+            - name: SSH_ASKPASS
+              value: /app/askpass.sh
+            - name: NODE_NAME
+              value: home-cluster
+            - name: VM_NAMESPACE
+              value: thinair-vm
+            - name: DEV_NAMESPACE
+              value: thinair
+            - name: CODE_NAMESPACE
+              value: code
+            - name: DOMAIN
+              value: iacob.uk
+            - name: PROMETHEUS_URL
+              value: http://prometheus-kube-prometheus-prometheus.monitoring.svc.cluster.local:9090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: app
+          configMap:
+            name: devices-code
+            items:
+              - key: app.py
+                path: app.py
+                mode: 0444
+              - key: askpass.sh
+                path: askpass.sh
+                mode: 0555
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi

@@ -19,3 +19,4 @@ resources:
   - ./gamma/ks.yaml
   - ./cliproxy/ks.yaml
   - ./devports/ks.yaml
+  - ./devices/ks.yaml
