@@ -52,6 +52,37 @@ spec:
             summary: "Node CPU usage is {{ $value | humanize }}%"
             description: "CPU usage on {{ $labels.instance }} has been above 90% for 15 minutes."
 
+        # Full IO stall (PSI io full) above 20% sustained starves etcd and the
+        # kube-apiserver; on 28 Dec 2026 a disk copy drove this to 0.68 and
+        # dropped the API for 5 minutes.
+        - alert: NodeDiskIOPressure
+          expr: |
+            rate(node_pressure_io_stalled_seconds_total[2m]) * 100 > 20
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Node disk IO stall is {{ $value | humanize }}% on {{ $labels.instance }}"
+            description: >-
+              PSI io full stall on {{ $labels.instance }} has exceeded 20% for 3m.
+              Heavy disk IO can starve etcd and take the control plane offline.
+
+        # etcd's own etcd_disk_wal_fsync_duration_seconds_* metrics are not
+        # scraped on Talos; kube-apiserver's etcd_request_duration_seconds_bucket
+        # tracks the same storage latency (25ms normal; spiked to 58s on 28 Dec).
+        - alert: EtcdRequestLatencyHigh
+          expr: |
+            histogram_quantile(0.99, sum by (le, instance) (rate(etcd_request_duration_seconds_bucket[5m]))) > 0.5
+          for: 3m
+          labels:
+            severity: critical
+          annotations:
+            summary: "etcd p99 request latency is {{ $value | humanizeDuration }} on {{ $labels.instance }}"
+            description: >-
+              kube-apiserver etcd p99 latency has been above 500ms for 3m
+              (normal ~25ms). Likely disk IO starvation or slow etcd fsync;
+              check /proc/pressure/io and heavy disk workloads on home-cluster.
+
         - alert: NodeNotReady
           expr: kube_node_status_condition{condition="Ready",status="true"} == 0
           for: 5m
@@ -421,3 +452,29 @@ spec:
               `thinair up` falls back to a cold boot or waits. Check
               `kubectl -n thinair get sandboxwarmpool,pods` and the
               agent-sandbox controller logs (node memory, Kata start failures).
+
+        - alert: FleetDiskAlmostFull
+          expr: |
+            (1 - node_filesystem_avail_bytes{mountpoint="/var/mnt/fleet",fstype!="tmpfs"} / node_filesystem_size_bytes{mountpoint="/var/mnt/fleet",fstype!="tmpfs"}) * 100 > 80
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Fleet disk /var/mnt/fleet is {{ $value | humanize }}% full"
+            description: >-
+              The dedicated fleet disk on {{ $labels.instance }} (/var/mnt/fleet)
+              has passed 80% used. Check for orphaned VM overlays or large dev
+              sandbox caches (`kubectl -n thinair-vm,thinair get pvc`).
+
+        - alert: FleetDiskCriticallyFull
+          expr: |
+            (1 - node_filesystem_avail_bytes{mountpoint="/var/mnt/fleet",fstype!="tmpfs"} / node_filesystem_size_bytes{mountpoint="/var/mnt/fleet",fstype!="tmpfs"}) * 100 > 90
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Fleet disk /var/mnt/fleet is {{ $value | humanize }}% full"
+            description: >-
+              The dedicated fleet disk on {{ $labels.instance }} (/var/mnt/fleet)
+              has passed 90% used. New VMs and beta writes may fail. Free space
+              on /var/mnt/fleet now.

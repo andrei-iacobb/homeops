@@ -53,7 +53,7 @@ spec:
             failureThreshold: 100
           resources:
             requests:
-              cpu: "2"
+              cpu: 50m # low on purpose, see code/fleet-priority.yaml
               memory: 6Gi
               thinair.iacob.uk/kvm: "1"
             limits:
@@ -146,7 +146,7 @@ spec:
             failureThreshold: 100
           resources:
             requests:
-              cpu: "2"
+              cpu: 50m # low on purpose, see code/fleet-priority.yaml
               memory: 6Gi
               thinair.iacob.uk/kvm: "1"
             limits:

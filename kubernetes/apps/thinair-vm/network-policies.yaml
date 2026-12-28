@@ -1,7 +1,8 @@
 ---
-# In: the devports proxy and workers (namespace code), and the kubelet, which
-# carries `kubectl port-forward`. Out: DNS and the public internet on 80/443.
-# No LAN, no cluster services.
+# In: only the specific VM ports from namespace code (devports, devices console,
+# workers) and host (kubelet probes; kubectl port-forward enters pod loopback
+# via CRI). Out: DNS and the public internet on 80/443. No LAN, no cluster
+# services, no kube API, no kubelet, no NodePorts.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -13,8 +14,28 @@ spec:
     - fromEndpoints:
         - matchLabels:
             k8s:io.kubernetes.pod.namespace: code
+      toPorts:
+        - ports:
+            - port: "2222"
+              protocol: TCP
+            - port: "5555"
+              protocol: TCP
+            - port: "6080"
+              protocol: TCP
+            - port: "8006"
+              protocol: TCP
     - fromEntities:
         - host
+      toPorts:
+        - ports:
+            - port: "2222"
+              protocol: TCP
+            - port: "5555"
+              protocol: TCP
+            - port: "6080"
+              protocol: TCP
+            - port: "8006"
+              protocol: TCP
   egress:
     - toEndpoints:
         - matchLabels:

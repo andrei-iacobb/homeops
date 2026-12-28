@@ -1,10 +1,19 @@
 ---
+# Hard cap on throwaway VMs sharing home-cluster with live sites.
+# Budget: 1 Mac (15Gi, 6 CPU) + 2 active Androids (6Gi, 4 CPU each) + 1 warm
+# Android phone spare (6Gi, 4 CPU) = 33Gi, 18 CPU, 4 pods, 4 KVM devices.
+# Combined with beta (~18Gi) and thinair dev sandboxes (16Gi), the ceiling is
+# 67Gi (< 70Gi on a 125Gi node). The devices console enforces max 1 Mac.
+# No requests.cpu cap: CPU requests are intentionally low so live sites win
+# CPU contention.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
   name: vms
 spec:
   hard:
-    pods: "6"
-    requests.memory: 42Gi # two Macs and two phones
-    requests.thinair.iacob.uk/kvm: "6"
+    pods: "4"
+    limits.cpu: "18"
+    requests.memory: 33Gi
+    limits.memory: 33Gi
+    requests.thinair.iacob.uk/kvm: "4"

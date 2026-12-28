@@ -1,0 +1,28 @@
+---
+# Internal gateway only, behind gateway-wide Authentik SSO (not in sso-bypass).
+# Exact hostname devices.iacob.uk takes precedence over devports' *.iacob.uk.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: devices
+  namespace: code
+  labels:
+    app: devices
+    app.kubernetes.io/name: devices
+spec:
+  parentRefs:
+    - name: envoy-internal
+      namespace: network
+      sectionName: https
+  hostnames:
+    - devices.iacob.uk
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: devices
+          port: 80
+      timeouts:
+        request: 180s

@@ -60,7 +60,7 @@ spec:
               value: thinair-placeholder
           resources:
             requests:
-              cpu: 250m
+              cpu: 20m # low on purpose, see code/fleet-priority.yaml
               memory: 4Gi
             # Kata pins the guest at the limit: keep it modest.
             limits:
