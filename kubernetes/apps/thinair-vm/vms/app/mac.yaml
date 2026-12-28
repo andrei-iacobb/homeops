@@ -1,11 +1,11 @@
 ---
 # macOS 14 (Intel). Boots a copy-on-write clone of one installed golden image
-# that lives on the thinair-vm node; docs/fleet/macos-golden rebuilds it.
+# that lives on home-cluster; docs/fleet/macos-golden rebuilds it.
 # It includes Xcode 16.2 and the iOS 18.3 simulator, hence the memory and disk.
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: macos-golden-xcode
+  name: macos-golden-xcode-fleet
 spec:
   capacity:
     storage: 80Gi
@@ -14,25 +14,25 @@ spec:
   storageClassName: ""
   claimRef:
     namespace: thinair-vm
-    name: macos-golden-xcode
+    name: macos-golden-xcode-fleet
   local:
-    path: /var/openebs/local/macos-golden/14-xcode
+    path: /var/mnt/fleet/macos-golden/14-xcode
   nodeAffinity:
     required:
       nodeSelectorTerms:
         - matchExpressions:
-            - key: thinair.iacob.uk/vm-host
+            - key: kubernetes.io/hostname
               operator: In
-              values: ["true"]
+              values: ["home-cluster"]
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: macos-golden-xcode
+  name: macos-golden-xcode-fleet
 spec:
   accessModes: ["ReadOnlyMany"]
   storageClassName: ""
-  volumeName: macos-golden-xcode
+  volumeName: macos-golden-xcode-fleet
   resources:
     requests:
       storage: 80Gi
@@ -56,10 +56,7 @@ spec:
       priorityClassName: fleet
       terminationGracePeriodSeconds: 5
       nodeSelector:
-        thinair.iacob.uk/vm-host: "true"
-      tolerations:
-        - key: thinair.iacob.uk/vm-host
-          operator: Exists
+        kubernetes.io/hostname: home-cluster
       securityContext:
         runAsNonRoot: true
         runAsUser: 1300
@@ -86,12 +83,12 @@ spec:
             failureThreshold: 120
           resources:
             requests:
-              cpu: "1"
+              cpu: 50m
               memory: 15Gi
               thinair.iacob.uk/kvm: "1"
             limits:
               cpu: "6"
-              memory: 16Gi
+              memory: 15Gi
               thinair.iacob.uk/kvm: "1"
           volumeMounts:
             - name: start
@@ -110,15 +107,21 @@ spec:
             name: mac-start
         - name: golden
           persistentVolumeClaim:
-            claimName: macos-golden-xcode
+            claimName: macos-golden-xcode-fleet
             readOnly: true
         - name: qemu
           image:
             reference: docker.io/qemux/qemu-macos:latest@sha256:af64297171228f27d5f616249e18f6ad5e2fbc79c1cc517252521e8bcd8eadaa
             pullPolicy: IfNotPresent
         - name: data
-          emptyDir:
-            sizeLimit: 60Gi
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                storageClassName: fleet-disk
+                accessModes: ["ReadWriteOnce"]
+                resources:
+                  requests:
+                    storage: 60Gi
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool

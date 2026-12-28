@@ -5,9 +5,10 @@ description: Boot a throwaway iPhone or iPad simulator, Android phone, Android t
 
 # Throwaway VMs: `thinair`
 
-Every worker and the Mac have `thinair`. Everything it starts runs in the home
-cluster, gets a live URL (open it on the home network, Authentik login) and
-deletes itself at its ttl. Always run `thinair down NAME` when you finish.
+Run `thinair` on a fleet worker or the Mac with the home-cluster kubeconfig.
+On the Mac, run `export KUBECONFIG=$HOME/homeops/kubeconfig` if needed. All sandboxes
+run on `home-cluster` and expire automatically. Open screen and dev URLs on
+the home network and sign in with Authentik. Run `thinair down NAME` when done.
 
 | You need | Command |
 | --- | --- |
@@ -27,22 +28,25 @@ URL to the user so they can watch. Default ttl 2h (`--ttl 30m`, `thinair extend 
 ## Android
 
 ```bash
-thinair phone mytask
-thinair adb mytask install app.apk
-thinair adb mytask shell monkey -p com.example.app 1
-thinair shot mytask out.png            # then look at the picture
-serial=$(thinair connect mytask)       # keeps adb connected, for agent-device,
-adb -s "$serial" reverse tcp:8081 tcp:8081   # Metro/Expo on this machine
-thinair down mytask
+thinair phone mytask                    # claims the warm phone when available
+thinair adb phone-mytask install app.apk
+serial=$(thinair connect phone-mytask) # keep adb connected for agent-device
+adb -s "$serial" reverse tcp:8081 tcp:8081 # optional Metro on this machine
+thinair down phone-mytask
 ```
 
-`thinair` puts `adb` on PATH the first time it needs it. To tap by label instead of
-coordinates, use agent-device after `connect`:
+Use the full name printed by `thinair`, for example `phone-mytask` or
+`tablet-mytask`. Tablets boot on demand. `thinair adb` installs platform tools
+if needed. In T3 Code, open the connected Android device in the Device panel
+and use its bound `agent-device` command for opening apps, taps and screenshots.
+
+In a shell outside T3 Code, use the serial from `thinair connect`.
 
 ```bash
-export AGENT_DEVICE_STATE_DIR=/tmp/agent-device-$(id -u); mkdir -p -m 700 "$AGENT_DEVICE_STATE_DIR"
 npx -y agent-device@latest open settings --platform android --serial "$serial"
 npx -y agent-device@latest snapshot -i --platform android --serial "$serial"
+npx -y agent-device@latest press @e1 --platform android --serial "$serial"
+thinair shot phone-mytask out.png      # look at this image
 ```
 
 ## iPhone and iPad
@@ -89,16 +93,33 @@ already allowed. `screencapture` over SSH shows an empty desktop, so use `thinai
 ## Dev servers
 
 ```bash
-thinair dev .                          # installs, runs `dev`, prints https://3000-dev-xxxxx.iacob.uk
+thinair dev . --watch                  # print a URL and sync edits in the foreground
 thinair dev apps/web --port 5173 --env .env.local
-thinair dev . -- sh -c 'npm run build && npm start'   # production build
-thinair logs NAME
+thinair dev . -- sh -c 'npm run build && npm start'
+thinair logs dev-NAME
+thinair down dev-NAME
 ```
 
-Git-ignored files are not copied, so pass an env file with `--env` when the app
-needs one. The server must listen on 0.0.0.0.
+`dev` runs the project's `dev` script with the selected package manager by
+default. The default port is 3000. Vite receives host and port flags automatically.
+Other servers and custom commands must listen on `0.0.0.0` and honor `PORT`.
+For a checkout containing multiple apps, sync starts at the checkout root and
+the server runs from the app directory.
+
+Re-run the same command to sync and reuse the sandbox and its dependencies.
+Use `--name NAME` to run a second sandbox from the same checkout. The first
+successful launch and each subsequent invocation set a 4h TTL by default.
+Pressing Ctrl-C after the URL appears stops sync and leaves the server running.
+`thinair down dev-NAME` removes the sandbox and its dependency cache.
+
+The client needs `rg` and `python3`. Sync includes regular files selected by
+ripgrep's ignore rules and propagates their edits and deletions. Add large
+generated directories to `.gitignore`. Symlinks, `node_modules`, and env files
+are excluded. For an app that needs local configuration, pass a file with
+`--env` to copy it as `.env.local`. Keep credentials out of the sandbox.
 
 ## Limits
 
-VMs reach the public internet on 80/443 only: no LAN, no cluster services. Put no
-secrets in them. A few run at once, but only two Macs (iPhones and iPads count); `thinair ls` shows them. Only stop your own.
+VMs reach the public internet on 80/443. The fleet shares the available VM
+capacity. Run `thinair ls` to see current claims and their expiry times.
+Only stop your own.

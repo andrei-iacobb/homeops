@@ -1,3 +1,4 @@
+# Offline installer only. See README.md. Requires an empty staging PVC.
 apiVersion: v1
 kind: Pod
 metadata: {name: macos, namespace: macos-golden}
@@ -6,18 +7,23 @@ spec:
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: 120
   nodeSelector: {thinair.iacob.uk/vm-host: "true"}
-  tolerations: [{key: thinair.iacob.uk/vm-host, operator: Exists}]
-  initContainers:
-    - {name: clean, image: "docker.io/dockurr/macos:3.12", command: [bash, -c, "find /storage -mindepth 1 -delete; ls -la /storage"], volumeMounts: [{name: storage, mountPath: /storage}]}
   containers:
     - name: vm
       image: docker.io/qemux/qemu:7.50@sha256:e7f6fda52503a546fd649670ba46e4bc23dc6dcef275bc3fac48877fbbc430df
-      command: [bash, /src/build.sh]
-      env: [{name: VERSION, value: "14"}, {name: MANUAL, value: "N"}, {name: CPU_FLAGS, value: "+invtsc"}, {name: NETWORK, value: slirp}, {name: DISK_FMT, value: qcow2}, {name: DISK_SIZE, value: 80G}, {name: RAM_SIZE, value: 8G}, {name: CPU_CORES, value: "6"}, {name: USER_PORTS, value: "22"}]
+      command:
+        - bash
+        - -ec
+        - |
+          if [[ -n $(ls -A /storage) ]]; then
+            echo "Refusing to install over a nonempty staging volume" >&2
+            exit 1
+          fi
+          exec bash /src/build.sh
+      env: [{name: VERSION, value: "14"}, {name: MANUAL, value: "N"}, {name: CPU_FLAGS, value: "-invtsc"}, {name: NETWORK, value: slirp}, {name: DISK_FMT, value: qcow2}, {name: DISK_SIZE, value: 80G}, {name: RAM_SIZE, value: 8G}, {name: CPU_CORES, value: "6"}, {name: USER_PORTS, value: "22"}]
       securityContext: {allowPrivilegeEscalation: false, seccompProfile: {type: RuntimeDefault}}
-      resources: {requests: {cpu: "1", memory: 9Gi, thinair.iacob.uk/kvm: 1}, limits: {cpu: "8", memory: 11Gi, thinair.iacob.uk/kvm: 1}}
+      resources: {requests: {cpu: "1", memory: 9Gi, thinair.iacob.uk/kvm: 1}, limits: {cpu: "6", memory: 11Gi, thinair.iacob.uk/kvm: 1}}
       volumeMounts: [{name: storage, mountPath: /storage}, {name: src, mountPath: /src}, {name: qm, mountPath: /qm}]
   volumes:
-    - {name: storage, hostPath: {path: /var/openebs/local/macos-golden-next, type: DirectoryOrCreate}}
+    - {name: storage, persistentVolumeClaim: {claimName: macos-golden-next}}
     - {name: src, configMap: {name: macos-golden}}
     - {name: qm, image: {reference: "docker.io/qemux/qemu-macos:latest@sha256:af64297171228f27d5f616249e18f6ad5e2fbc79c1cc517252521e8bcd8eadaa", pullPolicy: IfNotPresent}}

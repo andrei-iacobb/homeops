@@ -1,15 +1,41 @@
 # macOS golden image
 
-`thinair mac` boots copy-on-write clones of one installed macOS 14 disk at
-`/var/openebs/local/macos-golden/14-xcode` on the `thinair-vm` node. It is not backed up:
-it can be rebuilt from Apple's download in under two hours. An admin does this by
-hand; agents cannot, because it needs a hostPath volume.
+Mac, iPhone and iPad claims share the same Intel macOS 14 image. The
+`macos-golden-xcode-fleet` local PV and its read-only claim in `thinair-vm`
+point to `/var/mnt/fleet/macos-golden/14-xcode` on `home-cluster`. Keep the
+plain `14` install alongside it as a fallback. Neither is backed up.
+
+Each cold start copies only the firmware variables and creates two qcow2
+overlays on an ephemeral `fleet-disk` claim. Keep the warm pool at zero.
+An idle Mac would reserve the entire 15 GiB Mac budget. The 60 GiB storage
+request does not enforce a quota. The launcher caps individual file sizes
+at 60 GiB, so a full overlay can cause guest I/O errors. Export any work
+before deleting the claim.
+
+The nested CPU omits invariant TSC. Keep `-invtsc` and
+`vmware-cpuid-freq=on` together. The startup log records the time to SSH
+and any watchdog resets. If OpenCore is still waiting after 20 seconds,
+the loader checks the disk icon twice, three seconds apart, before sending
+Return. A different icon or resolution leaves the 90-second reset in charge.
+Check the desktop and simulator separately.
+
+The CLI waits for the Dock. For iOS it runs the bundled
+`/Applications/Xcode.app/Contents/Developer/usr/bin/simctl` wrapper, waits
+for `bootstatus`, then opens Simulator. This avoids the default SDK lookup
+in `xcrun` on first use. Check these paths and both model names when
+updating Xcode.
+
+## Rebuilding the image
+
+The legacy installer below is an **admin-only, offline build recipe**.
+It installs packages as root. Do not run it on the live node or relax
+the pod security policy for the fleet. Use an isolated build environment
+with KVM, the `thinair.iacob.uk/vm-host=true` label and an empty staging
+PVC named `macos-golden-next` in a dedicated `macos-golden` namespace. Allow room for the installer and an 80 GiB disk.
 
 ```bash
-kubectl create namespace macos-golden
-kubectl label namespace macos-golden pod-security.kubernetes.io/enforce=privileged
 kubectl -n macos-golden create configmap macos-golden --from-file=build.sh --from-file=firstboot.sh --from-file=recovery-launch.sh
-kubectl apply -f pod.yaml      # empties macos-golden-next, installs with no clicks
+kubectl create -f pod.yaml     # refuses a nonempty staging volume
 kubectl -n macos-golden port-forward pod/macos 5900 2222:22   # watch, then ssh admin@
 ```
 
@@ -23,8 +49,9 @@ ssh -p 2222 admin@127.0.0.1 'bash -s' < prepare.sh
 ssh -p 2222 admin@127.0.0.1 'sudo shutdown -h now'
 ```
 
-If every CPU spins and nothing is written for minutes, it has deadlocked: send
-`system_reset` to QEMU's monitor (`/run/shm/monitor.sock`) and the install resumes.
+If every CPU spins without writes for several minutes, check the installer
+screen. A deadlock during installation may clear after `system_reset` on
+QEMU's monitor (`/run/shm/monitor.sock`).
 
 ## Xcode and the iOS simulator
 
@@ -46,9 +73,19 @@ that runs on macOS 14 Intel. Boot an overlay of `14` with 14 GB RAM, then:
 
 ## Switching over
 
-Delete the namespace, `chmod 444` the files, point the PV in
-`kubernetes/apps/thinair-vm/vms/app/mac.yaml` at the new folder and keep the old one
-until a clone of the new one has booted. The path of a PV cannot be edited, so give the
-PV and PVC a new name.
+After the guest is shut down, check that the converted qcow2 has no backing
+file. Copy the complete image directory into a **new** folder under
+`/var/mnt/fleet/macos-golden/` on `home-cluster`. Throttle the transfer
+to protect the SSD pool shared with etcd. Compare sizes and SHA-256 sums,
+set regular files to mode 0444 and make the directories traversable by UID
+1300. Never overwrite a running clone's backing files.
+
+Create a new PV and PVC pair in
+`kubernetes/apps/thinair-vm/vms/app/mac.yaml`. Set the path on the new PV,
+keep both hostname pins, and update the template's claim name. A local PV's
+path is immutable. Keep the old volume definitions and files until a clone
+has booted and the simulator is responsive. To roll back, drain new claims
+and restore the previous claim reference. Retire the staging volume only
+after verifying the copy.
 
 Apple licenses macOS for Apple computers only, so this is for home lab use.

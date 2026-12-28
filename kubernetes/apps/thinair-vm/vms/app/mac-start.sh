@@ -5,8 +5,21 @@
 # noVNC on :8006.
 set -eu
 cd /data
+if [[ ! -w . ]]; then
+  echo "Mac overlay volume /data is not writable" >&2
+  exit 1
+fi
+for f in data.qcow2 boot.img macos.vars macos.rom macos.id macos.mac; do
+  if [[ ! -r /golden/$f || ! -s /golden/$f ]]; then
+    echo "Missing or unreadable Mac image file: /golden/$f" >&2
+    exit 1
+  fi
+done
 mkdir -p nginx
-qemu-img create -q -f qcow2 -b /golden/data.qcow2 -F qcow2 disk.qcow2
+# fleet-disk is hostpath-backed. Bound the main overlay even when the
+# storage provisioner ignores its 60 GiB request (bash uses KiB).
+ulimit -f $((60 * 1024 * 1024))
+qemu-img create -q -f qcow2 -o lazy_refcounts=on -b /golden/data.qcow2 -F qcow2 disk.qcow2
 qemu-img create -q -f qcow2 -b /golden/boot.img -F raw boot.qcow2
 cp /golden/macos.vars vars.fd
 chmod 600 vars.fd
@@ -44,7 +57,7 @@ nginx -c /data/nginx.conf
 # GET /shot.png is the VM's display: macOS hides windows from screencapture over SSH.
 # It also resets a boot that hangs (the boot loader does, about one time in ten).
 cat >helper.py <<'PY'
-import http.server, json, socket, threading, time
+import http.server, json, socket, threading, time, zlib
 
 def qmp(command, **arguments):
     with socket.socket(socket.AF_UNIX) as s:
@@ -66,17 +79,41 @@ def ssh_up():
     except OSError:
         return False
 
+def at_picker():
+    # Match only the disk icon in this image's OpenCore picker. Any change
+    # in theme or resolution leaves recovery to the normal reset timer.
+    qmp("screendump", filename="/data/picker.ppm", format="ppm")
+    with open("/data/picker.ppm", "rb") as f:
+        if f.read(17) != b"P6\n1920 1080\n255\n":
+            return False
+        rgb = f.read()
+    icon = b"".join(rgb[(y*1920+912)*3:(y*1920+1008)*3] for y in range(470, 580))
+    return zlib.crc32(icon) == 0xce024de5
+
 def watch_boot():
-    deadline = time.monotonic() + 90
+    start = attempt = time.monotonic()
+    resets = 0
+    checked = False
     while not ssh_up():
-        if time.monotonic() > deadline:
-            print("no SSH after 90s, resetting", flush=True)
-            try:
+        elapsed = time.monotonic() - attempt
+        try:
+            if elapsed > 90:
+                attempt = time.monotonic()
+                checked = False
                 qmp("system_reset")
-            except (OSError, RuntimeError, ValueError) as e:
-                print("reset failed:", e, flush=True)
-            deadline = time.monotonic() + 90
+                resets += 1
+                print(f"Mac has no SSH after 90s, reset {resets}", flush=True)
+            elif elapsed > 20 and not checked:
+                checked = True
+                if at_picker():
+                    time.sleep(3)
+                    if at_picker():
+                        qmp("send-key", keys=[{"type": "qcode", "data": "ret"}])
+                        print("Mac OpenCore picker stalled, selected default disk", flush=True)
+        except (OSError, RuntimeError, ValueError) as e:
+            print("Mac boot monitor:", e, flush=True)
         time.sleep(2)
+    print(f"Mac SSH ready in {time.monotonic()-start:.0f}s after {resets} resets", flush=True)
 
 class Shot(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -100,10 +137,10 @@ threading.Thread(target=watch_boot, daemon=True).start()
 http.server.HTTPServer(("127.0.0.1", 8007), Shot).serve_forever()
 PY
 python3 -I helper.py &
-drive="cache=unsafe,aio=threads,discard=unmap,detect-zeroes=on,if=none,format=qcow2"
-# cocoon-macos's CPU: under nested KVM macOS deadlocks when it sees TSX or has to
-# measure the clock itself.
-cpu="Skylake-Client,-hle,-rtm,kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on"
+drive="cache=unsafe,aio=threads,discard=unmap,detect-zeroes=unmap,if=none,format=qcow2"
+# Hide TSX and pass the clock frequency via CPUID. The nested host does
+# not expose invariant TSC.
+cpu="Skylake-Client,-hle,-rtm,kvm=on,vendor=GenuineIntel,-invtsc,vmware-cpuid-freq=on"
 cpu+=",+ssse3,+sse4.2,+popcnt,+avx,+aes,+xsave,+xsaveopt,+pcid,+invpcid,+tsc-deadline,+rdtscp"
 # The same machine the golden image was installed on, minus the installer.
 exec /qemu/usr/bin/qemu-system-x86_64 -L /usr/share/qemu -nodefaults -name mac \
