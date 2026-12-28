@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: beta-vm-ssh
+type: Opaque
+stringData:
+  key: ENC[AES256_GCM,data:Zdnc76Jp64zUZB/aO3hn1tS3nDWSAN0lW4wZzFBl9P7i1GEIr1Fi6O5zIQ3am+Q4Z5Wu6QIpBRQvzQCOJnpGDd4wnPmtqVnjQs5TGRZIe1rKZKaddbt+n/X2nvsEjtXkx4LgPkkqY0HpTSAMQRyHgVBikPlH9j7T4Ac/S0igVKBWvfbt8s021BziYgPVTLks4nSLJYdPvzimtY8tpMyQyQCuXwp8SQl4Alik6qBS7JJqq+ou4lvvu7qVm2Pd1lLdE0jWzgVTRSgLOioJhBarTfH0coDMu55iSOopq1H2RT29MviGkBSFKEZr3DpzzK5faTbsiiqb0nfYxbcWKEzzV3zB4MRbKBYOy5Jxc5y2sqWjjOPVEWzmcqHzJyTqElP9+UHjZuCY3OcfLx3fnEC+8xreAUNNytBGioCjeJ4R0Vb8U0vOAD8UFVps7N7uaZphfiT6rqTaYBBbo7NzYBaQ05Mgo0u4K7dfaVBgGqxH/P0UVUDixE0TP58Yr0SmQJBTmNwa6tJK4n7d0nayw1mQ,iv:Wiex8A3mkxwSnf0YD5sZOZkqzNJdutD7xVDZOxzD6+g=,tag:aSbcMJvvSz1WOYlotHCqcg==,type:str]
+  known_hosts: ENC[AES256_GCM,data:ev9XoHiCkX5vX39lh1Uw6mLMo1q+0zF3d0R3p7y+NArgi9nJdm03SGQJhlAiB3QPzq21lgCO1d6gyFcMEvVLcTrTAzFWOFwBKRWyvAqRqZa0nWvDasxsE7TF77B1+8c=,iv:MvslI/8Jj5224/Qh7jqe7CZPMlLvTDkxnxlgx2Rrzug=,tag:kHxUhr87WTFJW9g5OqgLfQ==,type:str]
+sops:
+  age:
+    - enc: |
+        -----BEGIN AGE ENCRYPTED FILE-----
+        YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBkY0RtMjZpdG1Ob3MzNW1E
+        MHVSOFljaXZuWGc4b1BWb21qTHpMblkweUUwCnNGcDNsWFkzNEMwOWt1NlkwSHBJ
+        T0ZSN0xrNjVKNTAxdGV5N1VUYTR6dGsKLS0tIEtndXMyeExWZzNibUlhNWJjQlk1
+        UmdKbWp4Zll2aEk5RSs2bVBLK2hSL1kKSAQxMXKwHvlp1zPjv3njg7pf0bBMvtQb
+        knkTDZedrhm0l2lnGtWY2yYn1HJ3dC5MYcYxg21QzpqpH20T17SHVw==
+        -----END AGE ENCRYPTED FILE-----
+      recipient: age1eer8sfrzmafe78ts498r449cu709g500zfw4pemhptac8rqpwq9qkxm0yq
+  encrypted_regex: ^(data|stringData)$
+  lastmodified: "2026-12-28T11:31:29Z"
+  mac: ENC[AES256_GCM,data:+8LOsmZlyjwMOSc/C6OO4NNcGu1R4lSnhoL9kU8xzk/7w1/Pu0qWdDGMqxiER99tjLrzbJd9C4SlZZXkpSGfq+rDKzIH7LUa9I2yuqRsCnXfyLe4Ko6xzj4yiW8f6D9o/sKNPzuMoyX2PnlrN7lI2DXcDF5/2EMfe/qBfz56x24=,iv:cudJj6feFHcBsaF43tOqXTOfqyt1TuRKRcZ1AH8eNLs=,tag:Hh06HfIjCWloVv6rcHwBDA==,type:str]
+  mac_only_encrypted: true
+  version: 3.13.3

@@ -1,0 +1,30 @@
+---
+# beta on T3OS: Proxmox VM 102 on DL360 (192.168.1.100). 192.168.1.202 is the VM's
+# address; docs/fleet/t3os-beta.md has the build steps.
+apiVersion: v1
+kind: Service
+metadata:
+  name: beta-vm
+spec:
+  ports:
+    - name: http
+      port: 3773
+    - name: desktop # noVNC, answers cluster nodes only
+      port: 6080
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: beta-vm
+  labels:
+    kubernetes.io/service-name: beta-vm
+addressType: IPv4
+ports:
+  - name: http
+    port: 3773
+  - name: desktop
+    port: 6080
+endpoints:
+  - addresses: ["192.168.1.202"]
+    conditions:
+      ready: true

@@ -7,6 +7,10 @@
 # access is via WireGuard. Load balancing across the fleet is done by the T3
 # clients (Settings -> Connections -> Load balancing), not by anything here.
 # State: /home/t3 (sqlite, provider logins, worktrees) and /workspace (repos).
+#
+# Since 2026-12-28 beta runs on T3OS (Proxmox VM 102, see vm.yaml), as a test. This
+# pod is parked at 0 replicas with its volumes intact. To go back: copy the VM's
+# state over the volumes, set replicas to 1 and point the routes at `app` again.
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
@@ -20,6 +24,7 @@ spec:
     controllers:
       beta:
         type: statefulset
+        replicas: 0
         annotations:
           reloader.stakater.com/auto: "true"
         containers:
@@ -196,15 +201,8 @@ spec:
             namespace: network
             sectionName: https
         rules:
-          - matches:
-              - path:
-                  type: PathPrefix
-                  value: /__setup
-            backendRefs:
-              - identifier: app
-                port: *setup
           - backendRefs:
-              - identifier: app
+              - name: beta-vm
                 port: *port
       desktop:
         hostnames: ["beta-desktop.iacob.uk"]
@@ -214,5 +212,5 @@ spec:
             sectionName: https
         rules:
           - backendRefs:
-              - identifier: app
-                port: 3000
+              - name: beta-vm
+                port: 6080
