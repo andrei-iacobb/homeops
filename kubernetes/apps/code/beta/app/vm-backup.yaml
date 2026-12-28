@@ -1,6 +1,8 @@
 ---
-# Nightly backup of the T3OS VM's /home/t3 (repos included). The VM only offers this
+# Nightly backup of the T3OS VM's /home/t3 (repos included: /workspace is a bind mount of
+# /home/t3/workspace). The VM only offers this
 # key a read-only tar stream and never sees the bucket credentials.
+# The host key in beta-vm-ssh is filed under the VM's old address, hence HostKeyAlias.
 # Restore: restic dump latest beta.tar | ssh t3@192.168.1.202 tar -C /home/t3 -xpf -
 apiVersion: v1
 kind: Secret
@@ -43,7 +45,8 @@ spec:
                   restic cat config >/dev/null 2>&1 || restic init
                   # --stdin-from-command fails the backup when the stream breaks
                   restic backup --host beta --stdin-filename beta.tar --stdin-from-command -- \
-                    ssh -i /tmp/key -o BatchMode=yes -o UserKnownHostsFile=/ssh/known_hosts t3@192.168.1.202
+                    ssh -i /tmp/key -o BatchMode=yes -o UserKnownHostsFile=/ssh/known_hosts \
+                      -o HostKeyAlias=192.168.1.202 t3@beta-ssh.code.svc.cluster.local
                   restic forget --host beta --group-by host --keep-daily 7 --keep-weekly 4 --prune
               envFrom:
                 - secretRef:

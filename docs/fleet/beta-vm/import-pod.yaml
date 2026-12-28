@@ -1,0 +1,46 @@
+# A shell on beta's disk volume, for moving the disk in or out with disk-copy.py
+# (see ../t3os-beta.md). Not managed by Flux: apply it by hand, delete it after.
+#   kubectl apply -f docs/fleet/beta-vm/import-pod.yaml
+#   kubectl -n code cp docs/fleet/beta-vm/disk-copy.py beta-vm-import:/tmp/disk-copy.py
+apiVersion: v1
+kind: Pod
+metadata:
+  name: beta-vm-import
+  namespace: code
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 21600
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  priorityClassName: fleet
+  nodeSelector:
+    kubernetes.io/hostname: home-cluster
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1300
+    runAsGroup: 1301
+    fsGroup: 1301
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: shell
+      image: docker.io/qemux/qemu:7.50@sha256:e7f6fda52503a546fd649670ba46e4bc23dc6dcef275bc3fac48877fbbc430df
+      command: ["sleep", "21500"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+      resources:
+        requests:
+          cpu: 10m
+          memory: 64Mi
+        limits:
+          cpu: "2"
+          memory: 2Gi
+      volumeMounts:
+        - name: disk
+          mountPath: /disk
+  volumes:
+    - name: disk
+      persistentVolumeClaim:
+        claimName: beta-vm-disk

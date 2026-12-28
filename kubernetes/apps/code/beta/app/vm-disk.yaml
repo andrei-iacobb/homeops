@@ -1,0 +1,32 @@
+---
+# The disk of beta's VM (./vm.yaml): one file, beta.raw, holding the whole machine.
+# It is kept when the claim or the pod is deleted (reclaim policy Retain, and Flux
+# never prunes the claim). The size is the guest's disk; hostpath volumes do not
+# enforce it. docs/fleet/t3os-beta.md says how to get a kept volume back.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fleet-disk-keep
+  annotations:
+    openebs.io/cas-type: local
+    cas.openebs.io/config: |
+      - name: StorageType
+        value: "hostpath"
+      - name: BasePath
+        value: "/var/mnt/fleet/volumes"
+provisioner: openebs.io/local
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: beta-vm-disk
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: fleet-disk-keep
+  resources:
+    requests:
+      storage: 250Gi

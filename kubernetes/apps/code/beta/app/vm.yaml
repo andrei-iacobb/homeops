@@ -1,30 +1,167 @@
 ---
-# beta on T3OS: Proxmox VM 102 on DL360 (192.168.1.100). 192.168.1.202 is the VM's
-# address; docs/fleet/t3os-beta.md has the build steps.
+# beta on T3OS: a VM inside the pod beta-vm-0 (QEMU on /dev/kvm, UEFI), which runs
+# as a plain user with no capabilities. vm-start.sh has the details, and
+# docs/fleet/t3os-beta.md the rescue, move and rebuild steps. Disk: ./vm-disk.yaml.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: beta-vm
+spec:
+  serviceName: beta-vm
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: beta-vm
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: beta-vm
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: fleet
+      # Pod stop shuts the guest down cleanly (about 40s on a test guest).
+      # After this long it is a power cut.
+      terminationGracePeriodSeconds: 240
+      nodeSelector:
+        kubernetes.io/hostname: home-cluster
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1300
+        runAsGroup: 1301
+        fsGroup: 1301
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vm
+          image: docker.io/qemux/qemu:7.50@sha256:e7f6fda52503a546fd649670ba46e4bc23dc6dcef275bc3fac48877fbbc430df
+          command: ["bash", "/start/vm-start.sh"]
+          env:
+            - name: VM_CPUS
+              value: "8"
+            - name: VM_MEMORY
+              value: 16G
+            # The MAC the machine had as Proxmox VM 102.
+            - name: VM_MAC
+              value: BC:24:11:5D:67:FD
+            # More QEMU arguments, for a rescue: see docs/fleet/t3os-beta.md.
+            - name: VM_EXTRA
+              value: ""
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # Ready when T3 answers. The pod is only restarted when QEMU itself is
+          # stuck or paused, so a T3 restart or an admin working over SSH never
+          # power-cycles the machine.
+          readinessProbe:
+            httpGet:
+              path: /.well-known/t3/environment
+              port: 3773
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command: ["python3", "-I", "/start/vmctl.py", "alive"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 20m # low on purpose, see ../../fleet-priority.yaml
+              memory: 2Gi
+              thinair.iacob.uk/kvm: "1"
+            limits:
+              cpu: "8"
+              memory: 18Gi # 16G guest, QEMU, and about 170 MB for passt's sockets
+              thinair.iacob.uk/kvm: "1"
+          volumeMounts:
+            - name: start
+              mountPath: /start
+            - name: disk
+              mountPath: /disk
+            - name: run
+              mountPath: /run/vm
+      volumes:
+        - name: start
+          configMap:
+            name: beta-vm-start
+        - name: disk
+          persistentVolumeClaim:
+            claimName: beta-vm-disk
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+---
 apiVersion: v1
 kind: Service
 metadata:
   name: beta-vm
 spec:
+  selector:
+    app.kubernetes.io/name: beta-vm
   ports:
     - name: http
       port: 3773
-    - name: desktop # noVNC, answers cluster nodes only
+    - name: desktop # noVNC, see beta-vm-desktop below
       port: 6080
 ---
-apiVersion: discovery.k8s.io/v1
-kind: EndpointSlice
+# `ssh t3@192.168.1.202`, the address the machine had as a Proxmox VM, so the host
+# key people already trust still matches. Also answers while T3 is down.
+apiVersion: v1
+kind: Service
 metadata:
-  name: beta-vm
-  labels:
-    kubernetes.io/service-name: beta-vm
-addressType: IPv4
-ports:
-  - name: http
-    port: 3773
-  - name: desktop
-    port: 6080
-endpoints:
-  - addresses: ["192.168.1.202"]
-    conditions:
-      ready: true
+  name: beta-ssh
+  annotations:
+    lbipam.cilium.io/ips: "192.168.1.202"
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: beta-vm
+  ports:
+    - name: ssh
+      port: 22
+---
+# LAN clients of beta-ssh arrive as "world", which code-ingress drops.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: beta-vm-ssh
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: beta-vm
+  ingress:
+    - fromCIDR:
+        - 192.168.0.0/16
+      toPorts:
+        - ports:
+            - port: "22"
+              protocol: TCP
+---
+# The agents' screen (noVNC on 6080) is for Envoy only, like the other workers'
+# desktops in ../../network-policies.yaml. The guest's own firewall lets the whole
+# pod network in, because it sees the callers' real addresses.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: beta-vm-desktop
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: beta-vm
+  ingressDeny:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: code
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+      toPorts:
+        - ports:
+            - port: "6080"
+              protocol: TCP
