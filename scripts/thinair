@@ -12,8 +12,8 @@
 #   thinair ssh <name> [cmd...]     shell or command inside a mac
 #
 #   thinair up [name] [--ttl 24h]   claim a sandbox (prints its name)
-#   thinair dev [dir] [--port 3000] [--ttl 4h] [--env FILE] [-- cmd...]
-#                                   run dir's dev server in a fresh sandbox and
+#   thinair dev [dir] [--watch] [--name NAME] [--port 3000] [--env FILE] [-- cmd...]
+#                                   run or reuse dir's dev server in a sandbox and
 #                                   print its URL; gone when the ttl runs out
 #   thinair url <name> [port]       print a sandbox's URL
 #   thinair logs <name>             dev server output
@@ -24,7 +24,7 @@
 #   thinair extend <name> <ttl>     push the shutdown time out
 #   thinair down <name>             delete it now
 #
-# All of it runs on the thinair-vm node. It reaches the public internet (80/443),
+# All of it runs on home-cluster. It reaches the public internet (80/443),
 # plus cliproxy from Linux sandboxes, never the LAN. No secrets. Installed into the fleet at
 # ~/.local/bin/thinair; source of truth is homeops scripts/thinair.
 set -euo pipefail
@@ -35,28 +35,71 @@ K=(kubectl -n "$NS")
 V=(kubectl -n thinair-vm)
 STATE=$HOME/.cache/thinair
 
-# VM names start with their kind; "mytask" also finds phone-mytask and so on.
-vm_name() {
-  local k n
-  for k in "" phone- tablet- mac-; do
-    n=$k$1; "${V[@]}" get sandboxclaim "$n" >/dev/null 2>&1 && { echo "$n"; return; }
+die() { echo "$*" >&2; exit 1; }
+
+# Prefer an exact name, and reject a short name shared by multiple claims.
+claim_name() {
+  local requested=$1 prefix n found=""
+  shift
+  n=$("${K[@]}" get sandboxclaim "$requested" --ignore-not-found -o name) || return
+  if [ -n "$n" ]; then echo "$requested"; return; fi
+  for prefix in "$@"; do
+    n=$("${K[@]}" get sandboxclaim "$prefix-$requested" --ignore-not-found -o name) || return
+    [ -n "$n" ] || continue
+    [ -z "$found" ] || die "ambiguous name: $requested ($found, $prefix-$requested); use the full name"
+    found=$prefix-$requested
   done
-  echo "no VM called $1 (thinair ls)" >&2; exit 1
+  [ -z "$found" ] || echo "$found"
 }
-# Point K and NAME at the namespace that holds this claim.
+
+vm_name() {
+  local n
+  K=("${V[@]}")
+  n=$(claim_name "$1" phone tablet mac) || return
+  [ -n "$n" ] || die "no VM called $1 (thinair ls)"
+  echo "$n"
+}
+
+android_name() {
+  local n
+  n=$(vm_name "$1") || return
+  [[ $n == phone-* || $n == tablet-* ]] || die "$n is not an Android device"
+  echo "$n"
+}
+
+linux_name() {
+  local n
+  n=$(claim_name "$1" "$POOL") || return
+  [ -n "$n" ] || die "no Linux sandbox called $1 (thinair ls)"
+  echo "$n"
+}
+
 locate() {
-  NAME=$1
-  "${K[@]}" get sandboxclaim "$NAME" >/dev/null 2>&1 && return
-  NAME=dev-$1; "${K[@]}" get sandboxclaim "$NAME" >/dev/null 2>&1 && return
-  NAME=$(vm_name "$1"); K=("${V[@]}")
+  local dev vm
+  dev=$(claim_name "$1" "$POOL")
+  if [ "$dev" = "$1" ]; then NAME=$dev; return; fi
+  vm=$(K=("${V[@]}"); claim_name "$1" phone tablet mac)
+  if [ "$vm" = "$1" ]; then NAME=$vm; K=("${V[@]}"); return; fi
+  [ -n "$dev" ] && [ -n "$vm" ] && die "ambiguous name: $1 ($dev, $vm); use the full name"
+  if [ -n "$dev" ]; then NAME=$dev; return; fi
+  [ -n "$vm" ] || die "no sandbox or VM called $1 (thinair ls)"
+  NAME=$vm
+  K=("${V[@]}")
 }
 need_adb() {
   command -v adb >/dev/null && return
   local d=$HOME/.local/share/platform-tools os; os=$(uname -s | tr '[:upper:]' '[:lower:]')
   if [ ! -x "$d/adb" ]; then
-    mkdir -p "$d"; curl -fsSL -o "$d/pt.zip" "https://dl.google.com/android/repository/platform-tools-latest-$os.zip"
-    python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],"wb").write(z.read("platform-tools/adb"))' "$d/pt.zip" "$d/adb"
-    chmod 755 "$d/adb"
+    local tmp
+    tmp=$(mktemp -d)
+    (
+      trap 'rm -rf "$tmp"' EXIT
+      curl -fsSL -o "$tmp/pt.zip" "https://dl.google.com/android/repository/platform-tools-latest-$os.zip"
+      python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); open(sys.argv[2],"wb").write(z.read("platform-tools/adb"))' "$tmp/pt.zip" "$tmp/adb"
+      mkdir -p "$d"
+      chmod 755 "$tmp/adb"
+      mv "$tmp/adb" "$d/adb"
+    ) || die "could not install Android platform tools"
   fi
   ln -sf "$d/adb" "$(dirname "$0")/adb" 2>/dev/null || true # next to thinair, so on PATH
   PATH=$d:$PATH
@@ -67,109 +110,327 @@ forward() {
   "${V[@]}" port-forward "pod/$1" ":$2" >"$log" 2>&1 </dev/null & FPID=$!
   PORT=""
   for _ in $(seq 1 50); do
+    kill -0 "$FPID" 2>/dev/null || break
     PORT=$(sed -n 's/^Forwarding from 127.0.0.1:\([0-9]*\).*/\1/p' "$log" | head -1); [ -n "$PORT" ] && break; sleep 0.2
   done
-  unlink "$log"; [ -n "$PORT" ] || { echo "could not reach $1:$2" >&2; exit 1; }
+  if [ -z "$PORT" ]; then
+    cat "$log" >&2
+    rm -f "$log"
+    kill "$FPID" 2>/dev/null || true
+    die "could not reach $1:$2"
+  fi
+  rm -f "$log"
+
 }
+active_forward() {
+  local target command
+  [ -f "$STATE/$1" ] && read -r PORT FPID target <"$STATE/$1" || return 1
+  [[ $PORT =~ ^[0-9]+$ && $FPID =~ ^[1-9][0-9]*$ ]] && [ -n "$target" ] || return 1
+  command=$(ps -p "$FPID" -o command= 2>/dev/null) || return 1
+  [[ $command == *"kubectl -n thinair-vm port-forward pod/$target :5555"* ]]
+}
+
 # Reuse `thinair connect` when it is alive, else connect for this command only.
 with_adb() {
   need_adb
-  if [ -f "$STATE/$1" ] && read -r PORT FPID <"$STATE/$1" && kill -0 "$FPID" 2>/dev/null; then ONCE=""; else forward "$(pod_of "$1")" 5555; ONCE=1; fi
+  if active_forward "$1"; then ONCE=""; else forward "$(pod_of "$1")" 5555; ONCE=1; fi
   SERIAL=127.0.0.1:$PORT
   [ -z "$ONCE" ] || trap 'adb disconnect "$SERIAL" >/dev/null 2>&1; kill "$FPID" 2>/dev/null' EXIT
   adb connect "$SERIAL" >/dev/null
-  adb -s "$SERIAL" wait-for-device
+  [ "$(adb -s "$SERIAL" get-state 2>/dev/null)" = device ] ||
+    die "Android at $SERIAL did not connect; check thinair ls and try again"
 }
 
 ttl_to_time() { # 24h | 90m | 2d -> RFC3339 UTC
   local t=$1 n=${1%[smhd]} u=${1: -1} s
+  [[ $n =~ ^[1-9][0-9]{0,6}$ ]] || die "use a positive ttl such as 30m, 2h or 1d"
   case $u in s) s=$n ;; m) s=$((n * 60)) ;; h) s=$((n * 3600)) ;; d) s=$((n * 86400)) ;; *) echo "bad ttl: $t" >&2; exit 2 ;; esac
   date -u -d "@$(($(date +%s) + s))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$(($(date +%s) + s))" +%Y-%m-%dT%H:%M:%SZ
 }
 
-pod_of() { # claim name -> running pod (the claimed Sandbox's pod has its name)
-  local p
-  "${K[@]}" get sandboxclaim "$1" >/dev/null 2>&1 || set -- "dev-$1"
-  for _ in $(seq 1 90); do
-    p=$("${K[@]}" get sandboxclaim "$1" -o jsonpath='{.status.sandbox.name}' 2>/dev/null || true)
-    if [ -n "$p" ] && [ "$("${K[@]}" get pod "$p" -o jsonpath='{.status.phase}' 2>/dev/null)" = Running ]; then echo "$p"; return; fi
-    sleep 2
-  done
-  echo "sandbox $1 has no running pod" >&2; exit 1
+pod_of() {
+  "${K[@]}" wait --for='jsonpath={.status.sandbox.name}' "sandboxclaim/$1" --timeout=2m >/dev/null ||
+    die "sandbox $1 was not assigned a pod (thinair ls)"
+  local pod
+  pod=$("${K[@]}" get sandboxclaim "$1" -o jsonpath='{.status.sandbox.name}') || return
+  [ -n "$pod" ] || die "sandbox $1 has no assigned pod"
+  "${K[@]}" wait --for=create "pod/$pod" --timeout=2m >/dev/null || return
+  echo "$pod"
 }
 
-cmd=${1:-help}; shift || true
-case $cmd in
-up)
-  name=""; ttl=24h
-  while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; --pool) POOL=$2; shift 2 ;; *) name=$1; shift ;; esac; done
-  [ -z "$name" ] && name="dev-$(hostname | cut -d- -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9')-$(date +%m%d%H%M%S)"
-  name=$POOL-${name#"$POOL"-} # the kind comes first, so its URL works
-  "${K[@]}" apply -f - >/dev/null <<EOF
+ready_pod() {
+  local pod
+  pod=$(pod_of "$1") || return
+  "${K[@]}" wait --for=condition=Ready "pod/$pod" --timeout="$2" >/dev/null ||
+    die "$1 did not become ready (pod $pod); check the pod's events or logs"
+  echo "$pod"
+}
+
+owner_label() {
+  hostname | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-50
+}
+
+create_claim() {
+  local name=$1 pool=$2 project=${4:-} expires
+  [[ $name =~ ^[a-z0-9]([a-z0-9-]{0,51}[a-z0-9])?$ ]] ||
+    die "invalid sandbox name: $name (use at most 53 lowercase letters, digits and hyphens)"
+  [[ $pool =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "invalid pool name: $pool"
+  expires=$(ttl_to_time "$3") || return
+  "${K[@]}" create -f - >/dev/null <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxClaim
 metadata:
   name: $name
+  annotations:
+    thinair.iacob.uk/project: "$project"
   labels:
-    thinair.iacob.uk/owner: "$(hostname)"
-spec:
-  warmPoolRef:
-    name: $POOL
-  lifecycle:
-    shutdownPolicy: Delete
-    shutdownTime: "$(ttl_to_time "$ttl")"
-EOF
-  p=$(pod_of "$name")
-  if [ "$POOL" != dev ]; then
-    echo "booting $POOL in pod $p..." >&2
-    "${K[@]}" wait --for=condition=Ready "pod/$p" --timeout=8m >/dev/null
-  fi
-  echo "$name"
-  echo "ready: pod $p ($POOL, expires in $ttl). thinair sh $name" >&2
-  ;;
-phone | tablet | mac | iphone | ipad)
-  pool=$cmd name="" ttl=2h sim=""
-  case $cmd in iphone) pool=mac sim="iPhone 16" ;; ipad) pool=mac sim="iPad Pro 11-inch (M4)" ;; esac
-  while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; *) name=$1; shift ;; esac; done
-  name=${name:-$(date +%H%M%S)}; name=$pool-${name#"$pool"-}
-  "${V[@]}" apply -f - >/dev/null <<EOF
-apiVersion: extensions.agents.x-k8s.io/v1beta1
-kind: SandboxClaim
-metadata:
-  name: $name
-  labels:
-    thinair.iacob.uk/owner: "$(hostname)"
+    thinair.iacob.uk/owner: "$(owner_label)"
 spec:
   warmPoolRef:
     name: $pool
   lifecycle:
     shutdownPolicy: Delete
-    shutdownTime: "$(ttl_to_time "$ttl")"
+    shutdownTime: "$expires"
 EOF
-  K=("${V[@]}"); p=$(pod_of "$name")
-  "${V[@]}" wait --for=condition=Ready "pod/$p" --timeout=6m >/dev/null || { echo "$name did not boot" >&2; exit 1; }
-  if [ "$pool" = mac ]; then # SSH is up seconds before the desktop has logged in
-    for _ in $(seq 1 30); do "$0" ssh "$name" 'pgrep -xq Dock' </dev/null 2>/dev/null && break; sleep 2; done
+}
+
+cleanup_claim() {
+  if [ -n "${cleanup_name:-}" ]; then
+    "${K[@]}" delete sandboxclaim "$cleanup_name" --ignore-not-found --wait=false >&2 || true
   fi
-  if [ -n "$sim" ]; then
-    echo "booting the $sim simulator..." >&2
-    # No push service: its port is blocked, and its retries eat a whole CPU.
-    "$0" ssh "$name" "u=\$(xcrun simctl list devices available | grep -F '    $sim (' | head -1 | grep -oE '[0-9A-F-]{36}') &&
-      xcrun simctl boot \$u --disabledJob=com.apple.apsd && xcrun simctl bootstatus \$u >/dev/null &&
-      open /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app" </dev/null >&2 ||
-      { echo "$name is up but the $sim simulator did not boot" >&2; exit 1; }
-  fi
+}
+
+arm_claim_cleanup() {
+  cleanup_name=$1
+  trap cleanup_claim EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
+dev_sync() {
+  python3 - "$root" "$p" "$NS" "$1" <<'PYTHON'
+import io
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+root, pod, namespace, watch = sys.argv[1:]
+remote = r"""
+import filecmp, json, shutil, sys, tarfile, tempfile
+from pathlib import Path
+
+root = Path('/work/app')
+root.mkdir(exist_ok=True)
+manifest = Path('/work/dev.sources')
+old = json.loads(manifest.read_text()) if manifest.exists() else {'captured': 0, 'files': []}
+with tempfile.TemporaryDirectory(dir='/work') as tmp:
+    staging = Path(tmp)
+    with tarfile.open(fileobj=sys.stdin.buffer, mode='r|') as archive:
+        members = iter(archive)
+        current = json.load(archive.extractfile(next(members)))
+        updated = []
+        for member in members:
+            name = Path(member.name)
+            if name.is_absolute() or '..' in name.parts or not member.isfile():
+                raise ValueError(f'invalid source path: {member.name}')
+            file = staging / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with file.open('wb') as target:
+                shutil.copyfileobj(archive.extractfile(member), target)
+            file.chmod(member.mode & 0o777)
+            updated.append(name)
+    if current['captured'] <= old['captured']:
+        sys.exit(0)
+    removed = set(old['files']) - set(current['files'])
+    for name in sorted(removed, key=lambda path: path.count('/'), reverse=True):
+        file = root / name
+        if not file.is_dir() or file.is_symlink():
+            file.unlink(missing_ok=True)
+        for parent in file.parents:
+            if parent == root:
+                break
+            try:
+                parent.rmdir()
+            except OSError:
+                break
+    for name in updated:
+        source, target = staging / name, root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.is_symlink() or not target.is_file() or not filecmp.cmp(source, target, shallow=False):
+            source.replace(target)
+        else:
+            target.chmod(source.stat().st_mode & 0o777)
+    new_manifest = manifest.with_suffix('.new')
+    new_manifest.write_text(json.dumps(current))
+    new_manifest.replace(manifest)
+"""
+
+signal.signal(signal.SIGINT, lambda *_: sys.exit(130))
+os.chdir(root)
+previous = None
+while True:
+    captured = time.time_ns()
+    paths = subprocess.run(
+        ['rg', '--files', '--null', '--hidden', '--no-require-git',
+         '--glob', '!**/.git', '--glob', '!**/.ssh', '--glob', '!**/.env*',
+         '--glob', '!**/.npmrc', '--glob', '!**/.codex', '--glob', '!**/.claude',
+         '--glob', '!**/.kube', '--glob', '!**/.t3', '--glob', '!**/node_modules', '--glob', '!**/.next',
+         '--glob', '!**/.vite', '--glob', '!**/.thinair*'],
+        stdout=subprocess.PIPE,
+    )
+    if paths.returncode not in (0, 1):
+        sys.exit(paths.returncode)
+    current = {}
+    for raw in paths.stdout.split(b'\0'):
+        if not raw:
+            continue
+        name = os.fsdecode(raw)
+        try:
+            info = os.lstat(name)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            current[name] = (info.st_mtime_ns, info.st_size, info.st_mode)
+    if current != previous:
+        with tempfile.TemporaryFile() as data:
+            with tarfile.open(fileobj=data, mode='w') as archive:
+                index = json.dumps({'captured': captured, 'files': sorted(current)}).encode()
+                info = tarfile.TarInfo('manifest')
+                info.size = len(index)
+                archive.addfile(info, io.BytesIO(index))
+                try:
+                    for name, fingerprint in current.items():
+                        if previous is None or previous.get(name) != fingerprint:
+                            archive.add(name, recursive=False)
+                except FileNotFoundError:
+                    continue
+            data.seek(0)
+            result = subprocess.run(
+                ['kubectl', '-n', namespace, 'exec', '-i', pod, '--',
+                 'flock', '/work/dev.sync.lock', 'python3', '-c', remote],
+                stdin=data,
+            )
+            if result.returncode:
+                sys.exit('source sync stopped; rerun thinair dev to retry')
+        previous = current
+    if not watch:
+        break
+    time.sleep(2)
+PYTHON
+}
+
+cmd=${1:-help}; shift || true
+case $cmd in
+  phone|tablet|mac|iphone|ipad|adb|connect|shot|ssh|up|dev|url|logs|ls|sh|cp|push|extend|down)
+    command -v kubectl >/dev/null || die "thinair needs kubectl and a cluster kubeconfig"
+    ;;
+esac
+case $cmd in
+up)
+  name="" ttl=24h
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --ttl) ttl=${2:?missing ttl}; shift 2 ;;
+      --pool) POOL=${2:?missing pool}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [ -z "$name" ] || die "expected one name"; name=$1; shift ;;
+    esac
+  done
+  name=${name:-$(owner_label)-$(date +%m%d%H%M%S)-$RANDOM}
+  name=$POOL-${name#"$POOL"-}
+  create_claim "$name" "$POOL" "$ttl"
+  arm_claim_cleanup "$name"
+  p=$(ready_pod "$name" 3m)
+  cleanup_name=
   echo "$name"
-  if [ "$pool" = mac ]; then echo "https://8006-$p.iacob.uk"; else echo "https://6080-$p.iacob.uk/vnc.html?autoconnect=1&resize=scale"; fi
-  echo "expires in $ttl; remove it now with: thinair down $name" >&2
+  echo "Ready in pod $p. Expires in $ttl. Open with thinair sh $name" >&2
   ;;
-adb) K=("${V[@]}"); n=$(vm_name "$1"); shift; with_adb "$n"; adb -s "$SERIAL" "$@" ;;
+phone | tablet)
+  name="" ttl=2h
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --ttl) ttl=${2:?missing ttl}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [ -z "$name" ] || die "expected one name"; name=$1; shift ;;
+    esac
+  done
+  name=${name:-$(date +%H%M%S)-$RANDOM}; name=$cmd-${name#"$cmd"-}
+  K=("${V[@]}")
+  create_claim "$name" "$cmd" "$ttl"
+  arm_claim_cleanup "$name"
+  echo "Waiting for $name to boot..." >&2
+  p=$(ready_pod "$name" 6m)
+  cleanup_name=
+  echo "$name"
+  echo "https://6080-$p.iacob.uk/vnc.html?autoconnect=1&resize=scale"
+  echo "Expires in $ttl. Remove with thinair down $name" >&2
+  ;;
+mac | iphone | ipad)
+  name="" ttl=2h sim=""
+  case $cmd in iphone) sim="iPhone 16" ;; ipad) sim="iPad Pro 11-inch (M4)" ;; esac
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --ttl) ttl=${2:?missing ttl}; shift 2 ;;
+      -*) die "unknown option: $1" ;;
+      *) [ -z "$name" ] || die "expected one name"; name=$1; shift ;;
+    esac
+  done
+  name=${name:-$(date +%H%M%S)-$RANDOM}; name=mac-${name#mac-}
+  K=("${V[@]}")
+  create_claim "$name" mac "$ttl"
+  arm_claim_cleanup "$name"
+  echo "Waiting for $name to boot..." >&2
+  p=$(ready_pod "$name" 6m)
+  echo "Waiting for the Mac desktop${sim:+ and $sim}..." >&2
+  # Keep a single SSH connection while the desktop logs in and the simulator boots.
+  "$0" ssh "$name" "bash -s -- '$sim'" >&2 <<'MAC' || die "Startup failed. Removing $name."
+set -eu
+for _ in {1..60}; do pgrep -x Dock >/dev/null && break; sleep 1; done
+pgrep -x Dock >/dev/null || { echo "Mac desktop did not start within 60s" >&2; exit 1; }
+[ -n "$1" ] || exit 0
+# Use the bundled wrapper directly. On a fresh clone xcrun spends tens
+# of seconds asking xcodebuild for the default SDK before running simctl.
+dev=/Applications/Xcode.app/Contents/Developer
+simctl=$dev/usr/bin/simctl
+device=$("$simctl" list devices available | grep -F "    $1 (" | head -1)
+udid=$(echo "$device" | grep -oE '[0-9A-F-]{36}' || true)
+[ -n "$udid" ] || { echo "$1 is missing from the installed simulator runtimes" >&2; exit 1; }
+# Push retries consume a CPU on this network.
+if [[ $device != *"(Booted)"* ]]; then
+  "$simctl" boot "$udid" --disabledJob=com.apple.apsd
+fi
+LC_ALL=C perl -e 'alarm 300; exec @ARGV' "$simctl" bootstatus "$udid" >/dev/null ||
+  { echo "$1 failed to finish booting (5 minute limit)" >&2; exit 1; }
+open "$dev/Applications/Simulator.app"
+MAC
+  cleanup_name=
+  echo "$name"
+  echo "https://8006-$p.iacob.uk"
+  echo "Expires in $ttl. Remove with thinair down $name" >&2
+  ;;
+adb) K=("${V[@]}"); n=$(android_name "$1"); shift; with_adb "$n"; adb -s "$SERIAL" "$@" ;;
 connect)
-  K=("${V[@]}"); set -- "$(vm_name "$1")"; need_adb; mkdir -p "$STATE"
-  if [ -f "$STATE/$1" ] && read -r PORT FPID <"$STATE/$1" && kill -0 "$FPID" 2>/dev/null; then :; else
-    forward "$(pod_of "$1")" 5555; disown "$FPID"; echo "$PORT $FPID" >"$STATE/$1"
+  K=("${V[@]}"); n=$(android_name "$1"); set -- "$n"; need_adb; (umask 077; mkdir -p "$STATE")
+  if ! active_forward "$1"; then
+    p=$(pod_of "$1")
+    forward "$p" 5555
+    disown "$FPID"
+    (umask 077; echo "$PORT $FPID $p" >"$STATE/$1")
   fi
-  adb connect "127.0.0.1:$PORT" >/dev/null; echo "127.0.0.1:$PORT"
+  SERIAL=127.0.0.1:$PORT
+  adb connect "$SERIAL" >/dev/null
+  [ "$(adb -s "$SERIAL" get-state 2>/dev/null)" = device ] || {
+    kill "$FPID" 2>/dev/null || true
+    rm -f "$STATE/$1"
+    die "Android did not connect to $SERIAL"
+  }
+  echo "$SERIAL"
   ;;
 shot)
   K=("${V[@]}"); f=${2:-$PWD/$1.png}; n=$(vm_name "$1")
@@ -180,97 +441,182 @@ shot)
   with_adb "$n"; adb -s "$SERIAL" exec-out screencap -p >"$f"; echo "$f"
   ;;
 ssh)
-  K=("${V[@]}"); n=$(vm_name "$1"); shift; forward "$(pod_of "$n")" 2222
+  K=("${V[@]}"); n=$(vm_name "$1"); shift
+  [[ $n == mac-* ]] || die "$n is not a Mac"
+  forward "$(pod_of "$n")" 2222
   ask=$(mktemp); printf '#!/bin/sh\necho admin\n' >"$ask"; chmod 700 "$ask"
   trap 'unlink "$ask"; kill "$FPID" 2>/dev/null' EXIT
-  SSH_ASKPASS=$ask SSH_ASKPASS_REQUIRE=force ssh -p "$PORT" -o LogLevel=ERROR -o PubkeyAuthentication=no \
+  SSH_ASKPASS=$ask SSH_ASKPASS_REQUIRE=force ssh -p "$PORT" -o ConnectTimeout=12 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+    -o LogLevel=ERROR -o PubkeyAuthentication=no \
     -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null admin@127.0.0.1 "$@"
   ;;
 url)
-  echo "https://${2:-3000}-$(pod_of "$1").iacob.uk"
+  locate "$1"
+  p=$(pod_of "$NAME")
+  echo "https://${2:-3000}-$p.iacob.uk"
   ;;
 logs)
-  exec "${K[@]}" exec -i "$(pod_of "$1")" -- tail -n "${2:-80}" /work/dev.log
+  n=$(linux_name "$1"); p=$(pod_of "$n")
+  exec "${K[@]}" exec -i "$p" -- tail -n "${2:-80}" /work/dev.log
   ;;
 dev)
-  dir=. port=3000 ttl=4h envfile="" run=()
-  while [ $# -gt 0 ]; do case $1 in
-    --port) port=$2; shift 2 ;; --ttl) ttl=$2; shift 2 ;; --env) envfile=$2; shift 2 ;;
-    --) shift; run=("$@"); break ;; *) dir=$1; shift ;; esac; done
-  [ -z "$envfile" ] || [ -f "$envfile" ] || { echo "no such env file: $envfile" >&2; exit 2; }
-  dir=$(cd "$dir" && pwd); root=$(git -C "$dir" rev-parse --show-toplevel)
-  sub=${dir#"$root"}; sub=${sub#/}
-  name=$("$0" up --ttl "$ttl"); p=$(pod_of "$name")
-  # Tracked and new files only: ignored files (.env, node_modules) stay here.
-  # Name an env file with --env when the app needs one.
-  (cd "$root" && git ls-files -coz --exclude-standard |
-    while IFS= read -r -d '' f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f"; fi; done |
-    tar --null -T - -czf -) | "${K[@]}" exec -i "$p" -- bash -c 'mkdir -p /work/app && tar -C /work/app -xzf -'
-  if [ -n "$envfile" ]; then
-    "${K[@]}" exec -i "$p" -- bash -c 'umask 077; cat > "/work/app/$1/.env.local"' _ "$sub" <"$envfile"
-  fi
-  "${K[@]}" exec -i "$p" -- bash -c 'cat > /work/run-dev.sh; chmod +x /work/run-dev.sh' <<'EOS'
-#!/usr/bin/env bash
-# run-dev.sh <subdir> <port> [cmd...]
-set -eu
-cd /work/app; sub=$1 port=$2; shift 2
-export PORT=$port HOST=0.0.0.0 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1 CI=1
-pm=npm
-for d in . "$sub"; do
-  if [ -f "$d/pnpm-lock.yaml" ]; then pm=pnpm; elif [ -f "$d/bun.lock" ] || [ -f "$d/bun.lockb" ]; then pm=bun; elif [ -f "$d/yarn.lock" ]; then pm=yarn; fi
-done
-[ -f package.json ] || cd "./$sub"
-echo "installing with $pm"; "$pm" install
-cd "/work/app/$sub"
-if [ $# -gt 0 ]; then exec "$@"; else exec "$pm" run dev; fi
-EOS
-  "${K[@]}" exec -i "$p" -- bash -lc 'rm -f /work/dev.exit; nohup setsid bash -c "/work/run-dev.sh \"\$@\"; echo \$? >/work/dev.exit" _ "$@" >/work/dev.log 2>&1 </dev/null &' _ "$sub" "$port" ${run[@]+"${run[@]}"}
-  echo "$name: installing and starting (thinair logs $name)" >&2
-  for _ in $(seq 1 150); do
-    if "${K[@]}" exec -i "$p" -- bash -c "exec 3<>/dev/tcp/\$(hostname -i | cut -d' ' -f1)/$port" 2>/dev/null; then
-      echo "https://$port-$p.iacob.uk"
-      echo "expires in $ttl; remove it now with: thinair down $name" >&2
-      exit 0
-    fi
-    if "${K[@]}" exec -i "$p" -- test -e /work/dev.exit 2>/dev/null; then
-      echo "the server stopped; last output ($name is still up: thinair sh $name):" >&2
-      "$0" logs "$name" 30 >&2; exit 1
-    fi
-    sleep 2
+  dir="" port=3000 ttl=4h envfile="" watch="" name="" run=()
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --name) name=${2:?missing name}; shift 2 ;;
+      --port) port=${2:?missing port}; shift 2 ;;
+      --ttl) ttl=${2:?missing ttl}; shift 2 ;;
+      --env) envfile=${2:?missing env file}; shift 2 ;;
+      --watch) watch=1; shift ;;
+      --) shift; run=("$@"); break ;;
+      -*) die "unknown option: $1" ;;
+      *) [ -z "$dir" ] || die "expected one app directory"; dir=$1; shift ;;
+    esac
   done
-  echo "nothing listening on 0.0.0.0:$port yet; last output:" >&2
-  "$0" logs "$name" 30 >&2; exit 1
+  [[ $port =~ ^[1-9][0-9]{3,4}$ ]] && [ "$port" -le 65535 ] ||
+    die "choose a port from 1000 to 65535"
+  [ -z "$envfile" ] || [ -f "$envfile" ] || die "no such env file: $envfile"
+  if ! command -v rg >/dev/null || ! command -v python3 >/dev/null; then
+    die "thinair dev needs rg and python3"
+  fi
+  dir=$(cd "${dir:-.}" && pwd -P)
+  root=$dir
+  while [ "$root" != / ] && [ ! -e "$root/.git" ]; do root=$(dirname "$root"); done
+  [ "$root" != / ] || root=$dir
+  sub=${dir#"$root"}; sub=${sub#/}
+  [ -f "$dir/package.json" ] || [ "${#run[@]}" -gt 0 ] || die "no package.json in $dir; pass a command after --"
+  project=$(printf '%s\0' "$(hostname)" "$(id -un)" "$dir" | cksum | awk '{print $1}')
+  name=${name:-$project}
+  name=$POOL-${name#"$POOL"-}
+  expires=$(ttl_to_time "$ttl")
+  claim=$("${K[@]}" get sandboxclaim "$name" --ignore-not-found -o jsonpath='{.metadata.annotations.thinair\.iacob\.uk/project}')
+  if [ -z "$claim" ]; then
+    create_claim "$name" "$POOL" "$ttl" "$project"
+    arm_claim_cleanup "$name"
+  elif [ "$claim" != "$project" ]; then
+    die "$name belongs to another checkout; choose a different --name"
+  fi
+  p=$(ready_pod "$name" 3m)
+  url=https://$port-$p.iacob.uk
+  dev_sync ""
+  if [ -n "$envfile" ]; then
+    "${K[@]}" exec -i "$p" -- bash -c '
+      dir=/work/app/$1
+      env=$(mktemp "$dir/.env.local.XXXXXX") || exit
+      trap "rm -f -- \"$env\"" EXIT
+      cat > "$env" && mv -f "$env" "$dir/.env.local"
+    ' _ "$sub" <"$envfile"
+  fi
+  "${K[@]}" exec -i "$p" -- bash -c '
+    runner=$(mktemp /work/run-dev.XXXXXX) || exit
+    trap "rm -f -- \"$runner\"" EXIT
+    cat > "$runner" && mv -f "$runner" /work/run-dev.sh
+  ' <<'EOS'
+#!/usr/bin/env bash
+set -euo pipefail
+sub=$1 port=$2 host=$3; shift 3
+cd /work/app
+export PORT=$port HOST=0.0.0.0 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1 CI=1
+export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=$host
+if [ -f package.json ] || [ -f "$sub/package.json" ]; then
+  [ -f package.json ] || cd "./$sub"
+  pm=npm
+  if [ -f pnpm-lock.yaml ]; then pm=pnpm
+  elif [ -f bun.lock ] || [ -f bun.lockb ]; then pm=bun
+  elif [ -f yarn.lock ]; then pm=yarn
+  fi
+  dependency_key() {
+    find . \( -name node_modules -o -name .next \) -prune -o \
+      \( -name package.json -o -name '*lock.json' -o -name '*lock.yaml' -o -name yarn.lock -o -name bun.lock -o -name bun.lockb \) \
+      -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum
+  }
+  if [ "$(dependency_key)" != "$(cat /work/dev.dependencies 2>/dev/null)" ]; then
+    echo "Installing dependencies with $pm"
+    "$pm" install
+    dependency_key > /work/dev.dependencies
+  fi
+fi
+cd "/work/app/$sub"
+[ "$#" -eq 0 ] || exec "$@"
+script=$(node -p 'require("./package.json").scripts?.dev || ""')
+if [[ $script =~ (^|[[:space:]])vite([[:space:]]|$) ]]; then
+  if [ "$pm" = npm ]; then set -- --; fi
+  set -- "$@" --host 0.0.0.0 --port "$port" --strictPort
+fi
+exec "$pm" run dev "$@"
+EOS
+  "${K[@]}" exec "$p" -- bash -c '
+    key=$(printf "%s\0" "$@" | cksum)
+    exec 9>/work/dev.server.lock
+    if flock -n 9; then
+      rm -f /work/dev.exit
+      printf "%s\n" "$key" > /work/dev.config
+      nohup setsid bash -c '"'"'
+        bash /work/run-dev.sh "$@"
+        echo $? > /work/dev.exit
+      '"'"' _ "$@" </dev/null >/work/dev.log 2>&1 &
+    elif [ "$key" != "$(cat /work/dev.config)" ]; then
+      echo "Sandbox already runs another command or port; choose a different --name" >&2
+      exit 1
+    fi
+  ' _ "$sub" "$port" "$port-$p.iacob.uk" ${run[@]+"${run[@]}"}
+  echo "$name: waiting for the server (thinair logs $name)" >&2
+  if "${K[@]}" exec "$p" -- bash -c '
+    ip=$(hostname -i | cut -d" " -f1)
+    for ((i=0; i<150; i++)); do
+      [ ! -e /work/dev.exit ] || exit 1
+      if (exec 3<>"/dev/tcp/$ip/$1") 2>/dev/null; then exit 0; fi
+      sleep 2
+    done
+    exit 1
+  ' _ "$port"; then
+    "${K[@]}" patch sandboxclaim "$name" --type=merge -p "{\"spec\":{\"lifecycle\":{\"shutdownTime\":\"$expires\"}}}" >/dev/null
+    cleanup_name=
+    echo "$url"
+    echo "Expires in $ttl. Remove with thinair down $name" >&2
+    [ -z "$watch" ] && exit 0
+    echo "Syncing $root every two seconds. Ctrl-C stops sync and leaves $name running." >&2
+    dev_sync "$watch"
+    exit
+  fi
+  "${K[@]}" exec "$p" -- tail -n 30 /work/dev.log >&2 || true
+  die "$name did not listen on 0.0.0.0:$port"
   ;;
 ls)
   "${K[@]}" get sandboxclaims -o custom-columns='NAME:.metadata.name,OWNER:.metadata.labels.thinair\.iacob\.uk/owner,EXPIRES:.spec.lifecycle.shutdownTime,AGE:.metadata.creationTimestamp'
   "${V[@]}" get --no-headers sandboxclaims -o custom-columns='NAME:.metadata.name,OWNER:.metadata.labels.thinair\.iacob\.uk/owner,EXPIRES:.spec.lifecycle.shutdownTime,AGE:.metadata.creationTimestamp' 2>/dev/null || true
   ;;
 sh)
-  name=$1; shift; p=$(pod_of "$name")
+  name=$(linux_name "$1"); shift; p=$(pod_of "$name")
   if [ $# -eq 0 ]; then exec "${K[@]}" exec -it "$p" -- bash -l; else exec "${K[@]}" exec -i "$p" -- bash -lc "$*"; fi
   ;;
 cp)
   src=$1 dst=$2
   for v in src dst; do
     val=${!v}
-    if [[ $val == *:* && $val != /* ]]; then p=$(pod_of "${val%%:*}"); printf -v "$v" '%s/%s:%s' "$NS" "$p" "${val#*:}"; fi
+    if [[ $val == *:* && $val != /* ]]; then n=$(linux_name "${val%%:*}"); p=$(pod_of "$n"); printf -v "$v" '%s/%s:%s' "$NS" "$p" "${val#*:}"; fi
   done
   exec kubectl cp "$src" "$dst"
   ;;
 push)
-  name=$1 dir=${2:-.}; p=$(pod_of "$name"); base=$(basename "$(cd "$dir" && pwd)")
+  name=$(linux_name "$1"); dir=${2:-.}; p=$(pod_of "$name"); base=$(basename "$(cd "$dir" && pwd)")
   tar -C "$dir" --exclude=node_modules --exclude=.git/objects/pack/tmp_* -czf - . |
     "${K[@]}" exec -i "$p" -- bash -c "mkdir -p /work/$base && tar -C /work/$base -xzf -"
   echo "/work/$base"
   ;;
 extend)
   locate "$1"; set -- "$NAME" "${2:-}"
-  "${K[@]}" patch sandboxclaim "$1" --type=merge -p "{\"spec\":{\"lifecycle\":{\"shutdownTime\":\"$(ttl_to_time "$2")\"}}}" >/dev/null
-  echo "$1 now expires $(ttl_to_time "$2")"
+  expires=$(ttl_to_time "$2")
+  "${K[@]}" patch sandboxclaim "$1" --type=merge -p "{\"spec\":{\"lifecycle\":{\"shutdownTime\":\"$expires\"}}}" >/dev/null
+  echo "$1 now expires $expires"
   ;;
 down)
   locate "$1"; set -- "$NAME" "${2:-}"
-  if [ -f "$STATE/$1" ]; then read -r _ FPID <"$STATE/$1"; kill "$FPID" 2>/dev/null || true; unlink "$STATE/$1"; fi
+  if active_forward "$1"; then
+    if command -v adb >/dev/null; then adb disconnect "127.0.0.1:$PORT" >/dev/null 2>&1 || true; fi
+    kill "$FPID" 2>/dev/null || true
+  fi
+  rm -f "$STATE/$1"
   "${K[@]}" delete sandboxclaim "$1" --wait=false
   ;;
 *)
