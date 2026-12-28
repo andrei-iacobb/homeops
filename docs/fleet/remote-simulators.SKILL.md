@@ -51,7 +51,8 @@ thinair shot phone-mytask out.png      # look at this image
 
 ## iPhone and iPad
 
-`thinair iphone` boots a Mac with the simulator open on its screen (2 to 3 minutes).
+`thinair iphone` boots a Mac with the simulator open on its screen (about 90 s). The first app or
+page you open takes about another minute while iOS settles: wait, do not restart it.
 Everything runs inside that Mac, through `thinair ssh`:
 
 ```bash

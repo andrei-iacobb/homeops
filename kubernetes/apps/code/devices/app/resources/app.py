@@ -739,14 +739,16 @@ SIM_BOOT_SCRIPT = r"""set -eu
 sim="$1"
 for _ in $(seq 1 60); do pgrep -x Dock >/dev/null && break; sleep 1; done
 pgrep -x Dock >/dev/null || { echo "Mac desktop did not start within 60s" >&2; exit 1; }
-device=$(xcrun simctl list devices available | grep -F "    $sim (" | head -1 || true)
+# Call the bundled simctl: on a fresh clone xcrun spends 40+ s looking up the SDK.
+simctl=/Applications/Xcode.app/Contents/Developer/usr/bin/simctl
+device=$("$simctl" list devices available | grep -F "    $sim (" | head -1 || true)
 udid=$(printf '%s\n' "$device" | grep -oE '[0-9A-F-]{36}' || true)
 [ -n "$udid" ] || { echo "$sim is missing from installed simulator runtimes" >&2; exit 1; }
 case "$device" in
   *"(Booted)"*) ;;
-  *) xcrun simctl boot "$udid" --disabledJob=com.apple.apsd ;;
+  *) "$simctl" boot "$udid" --disabledJob=com.apple.apsd ;;
 esac
-perl -e 'alarm 300; exec @ARGV' xcrun simctl bootstatus "$udid" >/dev/null || {
+perl -e 'alarm 300; exec @ARGV' "$simctl" bootstatus "$udid" >/dev/null || {
   echo "$sim failed to finish booting (5m limit)" >&2; exit 1
 }
 open /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app
