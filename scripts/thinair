@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # thinair - throwaway VMs for agents: Linux sandboxes, dev servers with a URL,
-# Android phones and tablets, and macOS. Everything deletes itself at its ttl.
+# Android phones and tablets, macOS, and iPhone and iPad simulators. Everything deletes itself at its ttl.
 #
 #   thinair phone|tablet|mac [name] [--ttl 2h]
 #                                   boot a VM; prints its name and live screen URL
+#   thinair iphone|ipad [name] [--ttl 2h]
+#                                   a mac with that simulator booted on its screen
 #   thinair adb <name> <args...>    adb against a phone or tablet
 #   thinair connect <name>          keep adb connected; prints the serial for agent-device
 #   thinair shot <name> [file.png]  screenshot of a phone, tablet or mac
@@ -125,8 +127,9 @@ EOF
   echo "$name"
   echo "ready: pod $p ($POOL, expires in $ttl). thinair sh $name" >&2
   ;;
-phone | tablet | mac)
-  pool=$cmd name="" ttl=2h
+phone | tablet | mac | iphone | ipad)
+  pool=$cmd name="" ttl=2h sim=""
+  case $cmd in iphone) pool=mac sim="iPhone 16" ;; ipad) pool=mac sim="iPad Pro 11-inch (M4)" ;; esac
   while [ $# -gt 0 ]; do case $1 in --ttl) ttl=$2; shift 2 ;; *) name=$1; shift ;; esac; done
   name=${name:-$(date +%H%M%S)}; name=$pool-${name#"$pool"-}
   "${V[@]}" apply -f - >/dev/null <<EOF
@@ -147,6 +150,14 @@ EOF
   "${V[@]}" wait --for=condition=Ready "pod/$p" --timeout=6m >/dev/null || { echo "$name did not boot" >&2; exit 1; }
   if [ "$pool" = mac ]; then # SSH is up seconds before the desktop has logged in
     for _ in $(seq 1 30); do "$0" ssh "$name" 'pgrep -xq Dock' </dev/null 2>/dev/null && break; sleep 2; done
+  fi
+  if [ -n "$sim" ]; then
+    echo "booting the $sim simulator..." >&2
+    # No push service: its port is blocked, and its retries eat a whole CPU.
+    "$0" ssh "$name" "u=\$(xcrun simctl list devices available | grep -F '    $sim (' | head -1 | grep -oE '[0-9A-F-]{36}') &&
+      xcrun simctl boot \$u --disabledJob=com.apple.apsd && xcrun simctl bootstatus \$u >/dev/null &&
+      open /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app" </dev/null >&2 ||
+      { echo "$name is up but the $sim simulator did not boot" >&2; exit 1; }
   fi
   echo "$name"
   if [ "$pool" = mac ]; then echo "https://8006-$p.iacob.uk"; else echo "https://6080-$p.iacob.uk/vnc.html?autoconnect=1&resize=scale"; fi
@@ -263,6 +274,6 @@ down)
   "${K[@]}" delete sandboxclaim "$1" --wait=false
   ;;
 *)
-  sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
   ;;
 esac

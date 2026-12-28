@@ -1,10 +1,11 @@
 ---
 # macOS 14 (Intel). Boots a copy-on-write clone of one installed golden image
-# that lives on the thinair-vm node; docs/fleet/macos-golden.md rebuilds it.
+# that lives on the thinair-vm node; docs/fleet/macos-golden rebuilds it.
+# It includes Xcode 16.2 and the iOS 18.3 simulator, hence the memory and disk.
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: macos-golden
+  name: macos-golden-xcode
 spec:
   capacity:
     storage: 80Gi
@@ -13,9 +14,9 @@ spec:
   storageClassName: ""
   claimRef:
     namespace: thinair-vm
-    name: macos-golden
+    name: macos-golden-xcode
   local:
-    path: /var/openebs/local/macos-golden/14
+    path: /var/openebs/local/macos-golden/14-xcode
   nodeAffinity:
     required:
       nodeSelectorTerms:
@@ -27,11 +28,11 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: macos-golden
+  name: macos-golden-xcode
 spec:
   accessModes: ["ReadOnlyMany"]
   storageClassName: ""
-  volumeName: macos-golden
+  volumeName: macos-golden-xcode
   resources:
     requests:
       storage: 80Gi
@@ -86,11 +87,11 @@ spec:
           resources:
             requests:
               cpu: "1"
-              memory: 9Gi
+              memory: 15Gi
               thinair.iacob.uk/kvm: "1"
             limits:
               cpu: "6"
-              memory: 10Gi
+              memory: 16Gi
               thinair.iacob.uk/kvm: "1"
           volumeMounts:
             - name: start
@@ -109,7 +110,7 @@ spec:
             name: mac-start
         - name: golden
           persistentVolumeClaim:
-            claimName: macos-golden
+            claimName: macos-golden-xcode
             readOnly: true
         - name: qemu
           image:
@@ -117,7 +118,7 @@ spec:
             pullPolicy: IfNotPresent
         - name: data
           emptyDir:
-            sizeLimit: 40Gi
+            sizeLimit: 60Gi
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
