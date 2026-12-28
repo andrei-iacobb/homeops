@@ -1,7 +1,7 @@
 ---
 # Hard cap on disposable Kata dev sandboxes sharing home-cluster with live sites.
-# Budget: up to 4 dev sandboxes (4Gi, 4 CPU each; 1 warm + 3 active or 4 active).
-# Combined with beta (~18Gi) and thinair-vm (33Gi), total ceiling is 67Gi (< 70Gi).
+# Budget: up to 4 dev sandboxes (4.25Gi with Kata overhead; 1 warm + 3 active or 4 active).
+# Combined with beta (~18Gi) and thinair-vm (33Gi), total ceiling is 68Gi (< 70Gi).
 # No KVM device-plugin claims here (Kata manages microVM virtualisation itself).
 # No requests.cpu cap so CPU requests can stay low while live sites win CPU.
 apiVersion: v1
@@ -11,7 +11,7 @@ metadata:
 spec:
   hard:
     pods: "4"
-    limits.cpu: "16"
-    requests.memory: 16Gi
-    limits.memory: 16Gi
+    limits.cpu: "17"
+    requests.memory: 17Gi
+    limits.memory: 17Gi
     requests.thinair.iacob.uk/kvm: "0"
