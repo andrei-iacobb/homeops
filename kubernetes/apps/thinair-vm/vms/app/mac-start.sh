@@ -109,7 +109,7 @@ cpu+=",+ssse3,+sse4.2,+popcnt,+avx,+aes,+xsave,+xsaveopt,+pcid,+invpcid,+tsc-dea
 exec /qemu/usr/bin/qemu-system-x86_64 -L /usr/share/qemu -nodefaults -name mac \
   -machine q35,smm=off,graphics=off,vmport=off,dump-guest-core=off,hpet=off,accel=kvm \
   -global kvm-pit.lost_tick_policy=discard \
-  -cpu "$cpu" -smp 6,sockets=1,cores=3,threads=2 -m 8G \
+  -cpu "$cpu" -smp 6,sockets=1,cores=3,threads=2 -m 14G \
   -display vnc=127.0.0.1:0,websocket=5700 -device vmware-svga -monitor none -serial stdio \
   -qmp unix:/data/qmp.sock,server=on,wait=off \
   -device nec-usb-xhci,id=xhci -global nec-usb-xhci.msi=off -device usb-kbd,bus=xhci.0 -device usb-tablet \
