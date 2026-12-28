@@ -1111,7 +1111,7 @@ def _describe_pod_progress(
             if w.get("reason"):
                 return "starting", f"{w['reason']} ({age}s)", w.get("message") or warn_msg
         os_name = "macOS" if pool == "mac" else "Android"
-        return "booting", f"Booting {os_name} ({age}s)", warn_msg
+        return "booting", f"Booting {os_name} ({age}s)", ""
 
     if simulator:
         sj = _get_sim_job(name)
@@ -1452,10 +1452,12 @@ def evaluate_state(user: str) -> dict:
         )
     devices.sort(key=lambda d: d["created_at"], reverse=True)
 
-    with _sim_lock:
-        for stale in list(_sim_jobs.keys()):
-            if stale not in active_claim_names:
-                _sim_jobs.pop(stale, None)
+    # A failed or older claim list must not make a booting simulator look finished.
+    if res["vm_claims"] is not None:
+        with _sim_lock:
+            for stale, job in list(_sim_jobs.items()):
+                if stale not in active_claim_names and time.time() - job["updated_at"] > 600:
+                    _sim_jobs.pop(stale, None)
 
     # ── Dev servers (thinair sandboxes + alpha/beta/gamma devports) ──────────
     dev_pods_by_name = {
