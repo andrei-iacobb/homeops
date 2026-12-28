@@ -6,5 +6,5 @@ metadata:
 spec:
   hard:
     pods: "6"
-    requests.memory: 38Gi
+    requests.memory: 42Gi # two Macs and two phones
     requests.thinair.iacob.uk/kvm: "6"
