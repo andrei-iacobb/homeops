@@ -14,13 +14,28 @@ Each directory is optional and therefore might not created by default.
 - `worker/`: patches that are applied to the worker configurations
 - `${node-hostname}/`: patches that are applied to the node with the specified name
 
-## thinair-vm (192.168.1.86)
+## The fleet disk
 
-Worker for throwaway VMs (Proxmox VM 110 on DL360G9), added 27 Dec 2026. It is not in
-`talconfig.yaml`: `talhelper genconfig` fails on Talos 1.14, and its machine config
-holds cluster secrets, so it lives outside git at
-`talos/clusterconfig/kubernetes-thinair-vm.yaml` on Andrei's Mac. The node registers
-with the label `thinair.iacob.uk/vm-host=true` and a NoSchedule taint of the same key.
-Same schematic as home-cluster (Kata, qemu-guest-agent). Nothing on it needs a backup. The Proxmox VM
-needs `args: -cpu host,+kvm_pv_eoi,+kvm_pv_unhalt,+invtsc`: macOS guests want a stable
-clock.
+home-cluster (Proxmox VM 106) has a second 300 GB disk, `virtio1`, added live on 28 Dec
+2026 for the coding fleet: beta, emulators, Macs and dev servers. Talos mounts it at
+`/var/mnt/fleet`; StorageClass `fleet-disk` puts volumes on it. It was applied with
+`talosctl patch mc --mode=no-reboot` because `talhelper genconfig` fails on Talos 1.14:
+
+```yaml
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: fleet
+provisioning:
+  diskSelector:
+    match: disk.dev_path == "/dev/vdb" && !system_disk
+  minSize: 250GiB
+filesystem:
+  type: xfs
+```
+
+It is on the same SSDs as the system disk, so its speed is capped in Proxmox
+(`mbps_wr=40,mbps_rd=150`, bursts 80/300, `iops_wr=1200,iops_rd=4000`). Keep the cap: an
+uncapped 57 GB copy starved etcd and took the API and every internal address down for
+five minutes. If the kubelet then logs `context deadline exceeded` for
+`kube-apiserver-home-cluster` for minutes, `talosctl service kubelet restart` clears it
+without stopping any pod.

@@ -21,27 +21,33 @@ spec:
         thinair.iacob.uk/template: dev
     spec:
       runtimeClassName: kata
-      # Throwaway work stays off home-cluster, which runs the production sites.
+      priorityClassName: fleet
       nodeSelector:
-        thinair.iacob.uk/vm-host: "true"
-      tolerations:
-        - key: thinair.iacob.uk/vm-host
-          operator: Exists
+        kubernetes.io/hostname: home-cluster
       automountServiceAccountToken: false
       enableServiceLinks: false
       terminationGracePeriodSeconds: 5
       securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
       containers:
         - name: sandbox
           image: ghcr.io/andrei-iacobb/patched/t3code-docker:0.28.10-p20261128@sha256:6405f1145364aef53c306e370e358e41efde308124653ade1605fb56cf627d0b
-          command: ["sleep", "infinity"]
+          command: ["bash", "-c", "mkdir -p /work/tmp && exec sleep infinity"]
           workingDir: /work
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: HOME
               value: /work
+            - name: TMPDIR
+              value: /work/tmp
             # Model calls go through the thinair-gw gateway, which swaps
             # these placeholder keys for the real one.
             - name: OPENAI_BASE_URL
@@ -65,8 +71,14 @@ spec:
               mountPath: /work
       volumes:
         - name: work
-          emptyDir:
-            sizeLimit: 20Gi
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                storageClassName: fleet-disk
+                resources:
+                  requests:
+                    storage: 20Gi
 ---
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
