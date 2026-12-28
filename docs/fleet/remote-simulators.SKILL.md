@@ -46,15 +46,20 @@ npx -y agent-device@latest snapshot -i --platform android --serial "$serial"
 ## macOS
 
 ```bash
-thinair mac mytask                     # ends when SSH answers
-thinair ssh mytask 'sw_vers'
+thinair mac mytask                     # about a minute, ends on a logged-in desktop
+thinair ssh mytask 'sw_vers; git --version'
 thinair ssh mytask 'cat > /tmp/a.sh' < a.sh
+thinair ssh mytask 'open -a Safari https://example.com'
+thinair shot mytask out.png            # then look at the picture
 thinair down mytask
 ```
 
-User `admin`, password `admin`, Intel (x86_64) macOS, no GPU acceleration: fine for
-Safari, shell scripts, x86_64 or universal apps and installers. It cannot run
-arm64-only apps, and there is no Xcode or iOS simulator in it.
+User `admin`, password `admin`, sudo without a password. Intel macOS with git and
+clang, no Homebrew (it dropped Intel), no GPU acceleration: fine for Safari, shell
+scripts, x86_64 or universal apps and installers. It cannot run arm64-only apps, and has
+no Xcode or iOS simulator. For
+clicking and typing in Safari use WebDriver: `safaridriver -p 4444` inside the VM is
+already allowed. `screencapture` over SSH shows an empty desktop, so use `thinair shot`.
 
 ## Dev servers
 

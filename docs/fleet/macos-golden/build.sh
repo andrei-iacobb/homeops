@@ -14,6 +14,7 @@ get https://github.com/dockur/macos/archive/16a5b470.tar.gz /tmp/src.tgz
 mkdir /tmp/src && tar xzf /tmp/src.tgz -C /tmp/src --strip-components=1
 cp -a /tmp/src/src/. /run/; mkdir -p /assets; cp -a /tmp/src/assets/. /assets/
 cp /src/firstboot.sh /run/install/firstboot/launch.sh # adds SSH, stops sleep
+cp /src/recovery-launch.sh /run/install/recovery/launch.sh # upstream's, with its two Sonoma bugs fixed
 chmod -R a+rx /run/*.sh /run/install
 cp /qm/usr/bin/qemu-system-x86_64 /usr/bin/; cp /qm/usr/share/qemu/reims-vgpu-gop.rom /usr/share/qemu/
 get https://github.com/qemus/qemu-macos/releases/latest/download/air-dis /usr/local/bin/air-dis; chmod 755 /usr/local/bin/air-dis

@@ -26,9 +26,10 @@ http {
     listen 8006;
     absolute_redirect off;
     root /usr/share/novnc;
-    location = / { return 302 /vnc.html?autoconnect=1&resize=scale; }
+    location = / { return 302 /vnc.html; }
+    location = /shot.png { proxy_pass http://127.0.0.1:8007; }
     location /websockify {
-      proxy_pass http://127.0.0.1:5700;
+      proxy_pass http://127.0.0.1:5700/;
       proxy_http_version 1.1;
       proxy_set_header Upgrade $http_upgrade;
       proxy_set_header Connection upgrade;
@@ -40,14 +41,51 @@ http {
 }
 NGINX
 nginx -c /data/nginx.conf
+# GET /shot.png is the VM's display: macOS hides windows from screencapture over SSH.
+cat >shot.py <<'PY'
+import http.server, json, socket
+
+class Shot(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10)
+            s.connect("/data/qmp.sock")
+            f = s.makefile("rw")
+            f.readline()
+            for cmd in ({"execute": "qmp_capabilities"},
+                        {"execute": "screendump", "arguments": {"filename": "/data/shot.png", "format": "png"}}):
+                f.write(json.dumps(cmd) + "\n")
+                f.flush()
+                while "return" not in (r := json.loads(f.readline())):
+                    if "error" in r:
+                        return self.send_error(500, r["error"]["desc"])
+        with open("/data/shot.png", "rb") as png:
+            body = png.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+http.server.HTTPServer(("127.0.0.1", 8007), Shot).serve_forever()
+PY
+python3 -I shot.py &
 drive="cache=unsafe,aio=threads,discard=unmap,detect-zeroes=on,if=none,format=qcow2"
+# cocoon-macos's CPU: under nested KVM macOS deadlocks when it sees TSX or has to
+# measure the clock itself.
+cpu="Skylake-Client,-hle,-rtm,kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on"
+cpu+=",+ssse3,+sse4.2,+popcnt,+avx,+aes,+xsave,+xsaveopt,+pcid,+invpcid,+tsc-deadline,+rdtscp"
 # The same machine the golden image was installed on, minus the installer.
 exec /qemu/usr/bin/qemu-system-x86_64 -L /usr/share/qemu -nodefaults -name mac \
   -machine q35,smm=off,graphics=off,vmport=off,dump-guest-core=off,hpet=off,accel=kvm \
   -global kvm-pit.lost_tick_policy=discard \
-  -cpu Skylake-Client-v4,kvm=on,l3-cache=on,+hypervisor,-invtsc,vendor=GenuineIntel,vmx=off,vmware-cpuid-freq=on,-pdpe1gb \
-  -smp 6,sockets=3,dies=1,cores=2,threads=1 -m 8G \
+  -cpu "$cpu" -smp 6,sockets=1,cores=3,threads=2 -m 8G \
   -display vnc=127.0.0.1:0,websocket=5700 -device vmware-svga -monitor none -serial stdio \
+  -qmp unix:/data/qmp.sock,server=on,wait=off \
   -device nec-usb-xhci,id=xhci -global nec-usb-xhci.msi=off -device usb-kbd,bus=xhci.0 -device usb-tablet \
   -netdev user,id=net0,ipv6=off,hostname=mac,hostfwd=tcp:127.0.0.1:2222-:22 \
   -device "virtio-net-pci,netdev=net0,romfile=,mac=$(cat /golden/macos.mac)" -uuid "$(cat /golden/macos.id)" \

@@ -2,6 +2,7 @@ apiVersion: v1
 kind: Pod
 metadata: {name: macos, namespace: macos-golden}
 spec:
+  restartPolicy: Never # a second start would install over the finished disk
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: 120
   nodeSelector: {thinair.iacob.uk/vm-host: "true"}
@@ -12,7 +13,7 @@ spec:
     - name: vm
       image: docker.io/qemux/qemu:7.50@sha256:e7f6fda52503a546fd649670ba46e4bc23dc6dcef275bc3fac48877fbbc430df
       command: [bash, /src/build.sh]
-      env: [{name: VERSION, value: "14"}, {name: MANUAL, value: "N"}, {name: NETWORK, value: slirp}, {name: DISK_FMT, value: qcow2}, {name: DISK_SIZE, value: 80G}, {name: RAM_SIZE, value: 8G}, {name: CPU_CORES, value: "6"}, {name: USER_PORTS, value: "22"}]
+      env: [{name: VERSION, value: "14"}, {name: MANUAL, value: "N"}, {name: CPU_FLAGS, value: "+invtsc"}, {name: NETWORK, value: slirp}, {name: DISK_FMT, value: qcow2}, {name: DISK_SIZE, value: 80G}, {name: RAM_SIZE, value: 8G}, {name: CPU_CORES, value: "6"}, {name: USER_PORTS, value: "22"}]
       securityContext: {allowPrivilegeEscalation: false, seccompProfile: {type: RuntimeDefault}}
       resources: {requests: {cpu: "1", memory: 9Gi, thinair.iacob.uk/kvm: 1}, limits: {cpu: "8", memory: 11Gi, thinair.iacob.uk/kvm: 1}}
       volumeMounts: [{name: storage, mountPath: /storage}, {name: src, mountPath: /src}, {name: qm, mountPath: /qm}]

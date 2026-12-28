@@ -21,4 +21,6 @@ Worker for throwaway VMs (Proxmox VM 110 on DL360G9), added 27 Dec 2026. It is n
 holds cluster secrets, so it lives outside git at
 `talos/clusterconfig/kubernetes-thinair-vm.yaml` on Andrei's Mac. The node registers
 with the label `thinair.iacob.uk/vm-host=true` and a NoSchedule taint of the same key.
-Same schematic as home-cluster (Kata, qemu-guest-agent). Nothing on it needs a backup.
+Same schematic as home-cluster (Kata, qemu-guest-agent). Nothing on it needs a backup. The Proxmox VM
+needs `args: -cpu host,+kvm_pv_eoi,+kvm_pv_unhalt,+invtsc`: macOS guests want a stable
+clock.
