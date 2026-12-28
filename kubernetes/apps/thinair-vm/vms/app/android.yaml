@@ -47,7 +47,9 @@ spec:
               command:
                 - sh
                 - -c
-                - test "$(adb -s emulator-5554 shell getprop sys.boot_completed)" = 1 && test "$(adb -s emulator-5554 shell getprop init.svc.bootanim)" = stopped
+                # boot_completed comes several seconds before anything is drawn, so
+                # wait for the launcher itself and for a screen that is not black.
+                - adb -s emulator-5554 shell dumpsys window | grep mCurrentFocus | grep -q auncher && test "$(adb -s emulator-5554 exec-out screencap -p | wc -c)" -gt 100000
             periodSeconds: 3
             timeoutSeconds: 10
             failureThreshold: 100
@@ -140,7 +142,9 @@ spec:
               command:
                 - sh
                 - -c
-                - test "$(adb -s emulator-5554 shell getprop sys.boot_completed)" = 1 && test "$(adb -s emulator-5554 shell getprop init.svc.bootanim)" = stopped
+                # boot_completed comes several seconds before anything is drawn, so
+                # wait for the launcher itself and for a screen that is not black.
+                - adb -s emulator-5554 shell dumpsys window | grep mCurrentFocus | grep -q auncher && test "$(adb -s emulator-5554 exec-out screencap -p | wc -c)" -gt 100000
             periodSeconds: 3
             timeoutSeconds: 10
             failureThreshold: 100
