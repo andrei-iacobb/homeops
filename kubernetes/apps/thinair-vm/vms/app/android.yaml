@@ -1,6 +1,6 @@
 ---
 # Android 14 phone and tablet. One phone is kept booted, so `thinair phone` is
-# ready in seconds; tablets boot when asked (about a minute).
+# ready without a cold boot; tablets boot when asked.
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
 metadata:
@@ -20,10 +20,7 @@ spec:
       priorityClassName: fleet
       terminationGracePeriodSeconds: 5
       nodeSelector:
-        thinair.iacob.uk/vm-host: "true"
-      tolerations:
-        - key: thinair.iacob.uk/vm-host
-          operator: Exists
+        kubernetes.io/hostname: home-cluster
       securityContext:
         runAsNonRoot: true
         runAsUser: 1300
@@ -44,24 +41,24 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          # Booted and the home screen is drawn: a black screen is a tiny PNG.
+          # Wait for Android to finish starting and the boot animation to stop.
           startupProbe:
             exec:
               command:
                 - sh
                 - -c
-                - adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1 && [ "$(adb -s emulator-5554 exec-out screencap -p | wc -c)" -gt 100000 ]
+                - test "$(adb -s emulator-5554 shell getprop sys.boot_completed)" = 1 && test "$(adb -s emulator-5554 shell getprop init.svc.bootanim)" = stopped
             periodSeconds: 3
             timeoutSeconds: 10
             failureThreshold: 100
           resources:
             requests:
-              cpu: 500m
+              cpu: "2"
               memory: 6Gi
               thinair.iacob.uk/kvm: "1"
             limits:
-              cpu: "6"
-              memory: 7Gi
+              cpu: "4"
+              memory: 6Gi
               thinair.iacob.uk/kvm: "1"
           volumeMounts:
             - name: start
@@ -75,8 +72,14 @@ spec:
           configMap:
             name: android-start
         - name: data
-          emptyDir:
-            sizeLimit: 14Gi
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                storageClassName: fleet-disk
+                resources:
+                  requests:
+                    storage: 14Gi
         - name: shm
           emptyDir:
             medium: Memory
@@ -110,10 +113,7 @@ spec:
       priorityClassName: fleet
       terminationGracePeriodSeconds: 5
       nodeSelector:
-        thinair.iacob.uk/vm-host: "true"
-      tolerations:
-        - key: thinair.iacob.uk/vm-host
-          operator: Exists
+        kubernetes.io/hostname: home-cluster
       securityContext:
         runAsNonRoot: true
         runAsUser: 1300
@@ -134,24 +134,24 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          # Booted and the home screen is drawn: a black screen is a tiny PNG.
+          # Wait for Android to finish starting and the boot animation to stop.
           startupProbe:
             exec:
               command:
                 - sh
                 - -c
-                - adb -s emulator-5554 shell getprop sys.boot_completed | grep -q 1 && [ "$(adb -s emulator-5554 exec-out screencap -p | wc -c)" -gt 100000 ]
+                - test "$(adb -s emulator-5554 shell getprop sys.boot_completed)" = 1 && test "$(adb -s emulator-5554 shell getprop init.svc.bootanim)" = stopped
             periodSeconds: 3
             timeoutSeconds: 10
             failureThreshold: 100
           resources:
             requests:
-              cpu: 500m
+              cpu: "2"
               memory: 6Gi
               thinair.iacob.uk/kvm: "1"
             limits:
-              cpu: "6"
-              memory: 7Gi
+              cpu: "4"
+              memory: 6Gi
               thinair.iacob.uk/kvm: "1"
           volumeMounts:
             - name: start
@@ -165,8 +165,14 @@ spec:
           configMap:
             name: android-start
         - name: data
-          emptyDir:
-            sizeLimit: 14Gi
+          ephemeral:
+            volumeClaimTemplate:
+              spec:
+                accessModes: [ReadWriteOnce]
+                storageClassName: fleet-disk
+                resources:
+                  requests:
+                    storage: 14Gi
         - name: shm
           emptyDir:
             medium: Memory

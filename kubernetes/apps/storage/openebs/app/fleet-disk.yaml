@@ -1,0 +1,18 @@
+---
+# Everything the fleet writes goes on home-cluster's second disk (Talos user volume
+# `fleet`, talos/patches/README.md), so it can never fill the disk the live sites use.
+# No size enforcement, and deleting a claim deletes its data.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: fleet-disk
+  annotations:
+    openebs.io/cas-type: local
+    cas.openebs.io/config: |
+      - name: StorageType
+        value: "hostpath"
+      - name: BasePath
+        value: "/var/mnt/fleet/volumes"
+provisioner: openebs.io/local
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer
