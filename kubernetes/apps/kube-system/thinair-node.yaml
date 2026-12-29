@@ -1,18 +1,4 @@
 ---
-# thinair-vm (192.168.1.86, Proxmox VM 110 on dl360) only runs throwaway VMs.
-# It is tainted, so nothing lands there unless it asks to.
-# It must never answer for the LoadBalancer addresses production uses.
-apiVersion: cilium.io/v2
-kind: CiliumNodeConfig
-metadata:
-  name: thinair-vm
-spec:
-  nodeSelector:
-    matchLabels:
-      kubernetes.io/hostname: thinair-vm
-  defaults:
-    enable-l2-announcements: "false"
----
 # Offers /dev/kvm as thinair.iacob.uk/kvm, so VM pods need no privileges.
 apiVersion: apps/v1
 kind: DaemonSet
@@ -32,10 +18,7 @@ spec:
       automountServiceAccountToken: false
       priorityClassName: system-node-critical
       nodeSelector:
-        thinair.iacob.uk/vm-host: "true"
-      tolerations:
-        - key: thinair.iacob.uk/vm-host
-          operator: Exists
+        kubernetes.io/hostname: home-cluster
       containers:
         - name: plugin
           image: ghcr.io/squat/generic-device-plugin@sha256:80bb979734d44e73c1a1905c93c9d84a41dcfd1713b71de16650c66188ae6d55

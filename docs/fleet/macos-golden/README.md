@@ -30,7 +30,7 @@ updating Xcode.
 The legacy installer below is an **admin-only, offline build recipe**.
 It installs packages as root. Do not run it on the live node or relax
 the pod security policy for the fleet. Use an isolated build environment
-with KVM, the `thinair.iacob.uk/vm-host=true` label and an empty staging
+with KVM, and an empty staging
 PVC named `macos-golden-next` in a dedicated `macos-golden` namespace. Allow room for the installer and an 80 GiB disk.
 
 ```bash

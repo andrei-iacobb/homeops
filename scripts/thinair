@@ -405,9 +405,14 @@ udid=$(echo "$device" | grep -oE '[0-9A-F-]{36}' || true)
 if [[ $device != *"(Booted)"* ]]; then
   "$simctl" boot "$udid" --disabledJob=com.apple.apsd
 fi
+open "$dev/Applications/Simulator.app"
 LC_ALL=C perl -e 'alarm 300; exec @ARGV' "$simctl" bootstatus "$udid" >/dev/null ||
   { echo "$1 failed to finish booting (5 minute limit)" >&2; exit 1; }
-open "$dev/Applications/Simulator.app"
+# Done when its window is on the screen, not when the app has been asked to open.
+for _ in {1..60}; do
+  [ "$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); (ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0))) || []).filter(w => w.kCGWindowOwnerName == "Simulator" && w.kCGWindowBounds.Height > 300).length > 0' 2>/dev/null)" = true ] && break
+  sleep 1
+done
 MAC
   cleanup_name=
   echo "$name"
