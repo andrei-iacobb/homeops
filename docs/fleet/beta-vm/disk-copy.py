@@ -92,6 +92,7 @@ def send(args):
         out.write(data)
 
     emit(struct.pack(">QB", size, 1 if base else 0))
+    out.flush()
     started, sent, last = time.time(), 0, 0
     olds = blocks(base, size) if base else None
     for offset, data in blocks(new, size):
@@ -106,6 +107,7 @@ def send(args):
                 sent += len(data)
         if time.time() - last > 2:
             last = time.time()
+            out.flush()  # a quiet stretch must not run into the receiver's timeout
             progress(started, offset, size, sent)
     emit(RECORD.pack(END, 0))
     out.write(stream.digest())
