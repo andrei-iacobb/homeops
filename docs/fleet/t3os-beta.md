@@ -104,6 +104,7 @@ Steps 2 and 3 are how it should go in the pod; they have not been run yet.
 
 ## Back to the pod
 
-The old pod is parked at 0 replicas with its volumes as they were at the switch. Copy
-the VM's `/home/t3` over them, then revert the pull requests that added this file and
-moved the VM into the cluster.
+The old pod and its volumes were removed on 2026-12-29. To go back, revert that pull
+request for an empty pod, copy the VM's `/home/t3` into it, then point the routes at it.
+The old volumes' last restic snapshots (29 Dec, `beta` and `beta-workspace`) are still
+in the backup bucket.
