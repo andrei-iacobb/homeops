@@ -71,11 +71,11 @@ spec:
           resources:
             requests:
               cpu: 20m # low on purpose, see ../../fleet-priority.yaml
-              memory: 2Gi
+              memory: 12Gi # close to real use, or it is the first pod evicted
               thinair.iacob.uk/kvm: "1"
             limits:
               cpu: "8"
-              memory: 18Gi # 16G guest, QEMU, and about 170 MB for passt's sockets
+              memory: 20Gi # 16G guest, QEMU, and about 170 MB for passt's sockets
               thinair.iacob.uk/kvm: "1"
           volumeMounts:
             - name: start

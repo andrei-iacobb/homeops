@@ -13,6 +13,7 @@ The stream is not encrypted. It is checksummed, and only the holder of the token
 Needs Python 3.8 and nothing else.
 """
 import argparse
+import fcntl
 import hashlib
 import hmac
 import os
@@ -141,6 +142,10 @@ def recv(args):
     if not delta and exists:
         sys.exit(f"{args.file} exists. Delete it first if you mean to start again.")
     fd = os.open(args.file, os.O_WRONLY | os.O_CREAT, 0o660)
+    try:  # QEMU locks the image it runs on
+        fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("the file is in use, a VM is probably running on it. Refusing.")
     os.ftruncate(fd, size)
     written = unsynced = count = 0
     while True:

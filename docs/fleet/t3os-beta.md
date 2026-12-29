@@ -68,8 +68,12 @@ how the machine came off Proxmox VM 102:
     # later, with the VM shut down
     zfs snapshot $Z@move2
     python3 disk-copy.py send /dev/zvol/$Z@move2 --base /dev/zvol/$Z@move1 --listen 9000
-    # in the import pod: recv again, sum again, then
+    # in the import pod: recv again, sum again. Only if both sums are equal:
     touch /disk/ready
+
+Only one writer at a time: before starting the import pod on a disk that is in use,
+scale `beta-vm` to 0 and wait until `beta-vm-0` is gone. The same tool moves the disk
+the other way. Going back to an older copy loses the work done since.
 
 If `recv` ever says FAILED, delete `beta.raw` and start from the full copy.
 
