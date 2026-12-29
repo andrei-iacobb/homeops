@@ -6,7 +6,7 @@ spec:
   restartPolicy: Never # a second start would install over the finished disk
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: 120
-  nodeSelector: {thinair.iacob.uk/vm-host: "true"}
+  nodeSelector: {kubernetes.io/hostname: home-cluster}
   containers:
     - name: vm
       image: docker.io/qemux/qemu:7.50@sha256:e7f6fda52503a546fd649670ba46e4bc23dc6dcef275bc3fac48877fbbc430df

@@ -748,10 +748,15 @@ case "$device" in
   *"(Booted)"*) ;;
   *) "$simctl" boot "$udid" --disabledJob=com.apple.apsd ;;
 esac
+open /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app
 perl -e 'alarm 300; exec @ARGV' "$simctl" bootstatus "$udid" >/dev/null || {
   echo "$sim failed to finish booting (5m limit)" >&2; exit 1
 }
-open /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app
+# Done when its window is on the screen, not when the app has been asked to open.
+for _ in {1..60}; do
+  [ "$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); (ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1, 0))) || []).filter(w => w.kCGWindowOwnerName == "Simulator" && w.kCGWindowBounds.Height > 300).length > 0' 2>/dev/null)" = true ] && break
+  sleep 1
+done
 echo "Booted $sim ($udid)"
 """
 
