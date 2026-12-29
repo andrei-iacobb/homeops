@@ -1,0 +1,32 @@
+---
+# Plex Web can request the same DASH init segment (".../<stream>/header") ~50
+# times a second after a seek. Plex parks each one on a worker for up to 120s
+# until the new transcode produces output; once the workers are used up it stops
+# answering everything, /identity included (hang on 2026-12-28 21:00). A normal
+# start or seek needs about 2-4, so cap them per client well below that.
+# Only covers traffic through Envoy: PLEX_ADVERTISE_URL must not list
+# http://192.168.1.9:32400, or browsers stream directly and bypass this.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: plex-stream-limit
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: plex
+  # Keep the gateway-wide compression, retry and no-timeout settings.
+  mergeType: StrategicMerge
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors:
+            - path:
+                type: RegularExpression
+                value: "/video/:/transcode/universal/session/[^/]+/[0-9]+/header"
+              sourceCIDR:
+                type: Distinct
+                value: 0.0.0.0/0
+          limit:
+            requests: 30
+            unit: Minute

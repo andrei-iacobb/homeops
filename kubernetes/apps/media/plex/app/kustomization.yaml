@@ -12,3 +12,4 @@ resources:
   - ./pvc-media.yaml
   - ./service-loadbalancer.yaml
   - ./securitypolicy.yaml
+  - ./backendtrafficpolicy.yaml
