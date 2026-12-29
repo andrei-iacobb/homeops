@@ -121,6 +121,7 @@ are excluded. For an app that needs local configuration, pass a file with
 
 ## Limits
 
-VMs reach the public internet on 80/443. The fleet shares the available VM
-capacity. Run `thinair ls` to see current claims and their expiry times.
+VMs reach the public internet on 80/443. The whole fleet shares **one Mac at a time**
+(iPhones and iPads count) and up to two or three Android devices. If a start is
+refused, someone else has the slot: wait or ask, do not stop theirs. Run `thinair ls` to see current claims and their expiry times.
 Only stop your own.
