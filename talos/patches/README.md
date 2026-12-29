@@ -36,6 +36,7 @@ filesystem:
 It is on the same SSDs as the system disk, so its speed is capped in Proxmox
 (`mbps_wr=40,mbps_rd=150`, bursts 80/300, `iops_wr=1200,iops_rd=4000`). Keep the cap: an
 uncapped 57 GB copy starved etcd and took the API and every internal address down for
-five minutes. If the kubelet then logs `context deadline exceeded` for
+five minutes. At 80 MB/s one etcd write already stalled for 14 s
+(tested 2026-12-29), so do not raise it on these SSDs. If the kubelet then logs `context deadline exceeded` for
 `kube-apiserver-home-cluster` for minutes, `talosctl service kubelet restart` clears it
 without stopping any pod.
