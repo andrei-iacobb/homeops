@@ -34,9 +34,12 @@ spec:
                     path: /identity
                     port: &port 32400
                   initialDelaySeconds: 30
-                  periodSeconds: 30
-                  timeoutSeconds: 10
-                  failureThreshold: 5
+                  # Dragging the seek bar in the bundled Plex Web can deadlock
+                  # every request thread; only a restart clears it. Healthy
+                  # probes never failed in 14 days, so recover in ~40s.
+                  periodSeconds: 10
+                  timeoutSeconds: 5
+                  failureThreshold: 4
               readiness:
                 enabled: true
                 custom: true
