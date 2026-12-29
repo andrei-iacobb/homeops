@@ -16,19 +16,9 @@ kind: Service
 metadata:
   name: beta-devports
 spec:
-  clusterIP: None # no selector: beta is a VM, see ../../beta/app/vm.yaml
----
-apiVersion: discovery.k8s.io/v1
-kind: EndpointSlice
-metadata:
-  name: beta-devports
-  labels:
-    kubernetes.io/service-name: beta-devports
-addressType: IPv4
-endpoints:
-  - addresses: ["192.168.1.202"]
-    conditions:
-      ready: true
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: beta-vm # a VM in a pod, see ../../beta/app/vm.yaml
 ---
 apiVersion: v1
 kind: Service
