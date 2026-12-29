@@ -4,8 +4,9 @@
 # until the new transcode produces output; once the workers are used up it stops
 # answering everything, /identity included (hang on 2026-12-28 21:00). A normal
 # start or seek needs about 2-4, so cap them per client well below that.
-# Only covers traffic through Envoy: PLEX_ADVERTISE_URL must not list
-# http://192.168.1.9:32400, or browsers stream directly and bypass this.
+# Only covers traffic through Envoy. LAN browsers normally stream straight from
+# 192.168.1.9:32400 and bypass this. Do not just drop that address from
+# PLEX_ADVERTISE_URL: clients then pick plex.iacob.co.uk, i.e. the OCI relay.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
 metadata:
