@@ -28,6 +28,8 @@
 # plus cliproxy from Linux sandboxes, never the LAN. No secrets. Installed into the fleet at
 # ~/.local/bin/thinair; source of truth is homeops scripts/thinair.
 set -euo pipefail
+# the Mac has no ~/.kube/config; its kubeconfig is in the homeops checkout
+[ -n "${KUBECONFIG:-}" ] || [ -f "$HOME/.kube/config" ] || [ ! -f "$HOME/homeops/kubeconfig" ] || export KUBECONFIG="$HOME/homeops/kubeconfig"
 NS=thinair
 POOL=${THINAIR_POOL:-dev}
 [ "${THINAIR_NS:-}" ] && NS=$THINAIR_NS
