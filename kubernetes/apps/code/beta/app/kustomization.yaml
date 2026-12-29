@@ -4,14 +4,10 @@ kind: Kustomization
 resources:
   - ./helmrelease.yaml
   - ./ocirepository.yaml
-  - ./secret.sops.yaml
-  - ./workspace-backup.yaml
   - ./vm-disk.yaml
   - ./vm.yaml
   - ./vm-ssh.sops.yaml
   - ./vm-backup.yaml
-components:
-  - ../../../../components/volsync
 # Read when the VM starts: a change here does not restart beta.
 configMapGenerator:
   - name: beta-vm-start
