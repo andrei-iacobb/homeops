@@ -52,13 +52,12 @@ spec:
                 limits:
                   memory: 1Gi
               env:
-                # sexy-pool is 832G at ~88% used (46G free as of 2026-09-19) and
-                # each archive is ~2.3G, so retention is deliberately short.
-                # Raise it only after reclaiming space on the pool.
+                # Each archive is a full ~11G copy, and git already keeps history,
+                # so three nightly copies are enough (2026-12-29).
                 - name: KEEP_DAILY
-                  value: "7"
+                  value: "3"
                 - name: KEEP_MONTHLY
-                  value: "2"
+                  value: "0"
                 # Refuse to run if the pool is nearly full, so a backup can never
                 # be the thing that fills it and breaks everything else on it.
                 - name: MIN_FREE_MB
