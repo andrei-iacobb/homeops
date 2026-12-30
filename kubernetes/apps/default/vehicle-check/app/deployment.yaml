@@ -86,7 +86,7 @@ spec:
             - name: tmp
               mountPath: /tmp
         - name: gotenberg
-          image: docker.io/gotenberg/gotenberg:9.18.1-chromium@sha256:1a375cf84680e5371ecddf2f2bc1e95fd2daa46a954faa88bd11ba62894e90ce
+          image: docker.io/gotenberg/gotenberg:9.19.0-chromium@sha256:a5cf4e1bcbd2c197258a8c3ea3ac2d5423bc8b4121e82d984b467f5eb9b562d3
           args:
             - gotenberg
             - --api-port=3000
