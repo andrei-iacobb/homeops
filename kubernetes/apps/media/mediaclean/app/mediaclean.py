@@ -203,6 +203,16 @@ def command(src, dst, tracks, info, tmpdir, subs):
     return cmd + [str(dst)]
 
 
+def length(info, tracks, subs):
+    """How long the new file should be: a removed track may have outlasted everything that is kept."""
+    keep = streams(info, "video") + [s for s, _ in tracks] + subs
+    keep = [s for s in keep if s not in covers(info)]
+    tags = [s.get("tags", {}).get("DURATION") or s.get("tags", {}).get("DURATION-eng") for s in keep]
+    if not all(tags):
+        return float(info["format"]["duration"])
+    return max(sum(float(x) * m for x, m in zip(t.split(":"), (3600, 60, 1))) for t in tags)
+
+
 def verify(old, new, tracks, subs):
     def shape(found):
         return [("subrip" if s["codec_type"] == "subtitle" and unreadable(s) else s.get("codec_name"), s.get("width"), s.get("height"), lang(s),
@@ -221,7 +231,7 @@ def verify(old, new, tracks, subs):
         return "default audio flag not set"
     if len(old.get("chapters", [])) != len(new.get("chapters", [])):
         return "chapters differ"
-    if abs(float(old["format"]["duration"]) - float(new["format"]["duration"])) > 2:
+    if abs(length(old, tracks, subs) - float(new["format"]["duration"])) > 2:
         return "duration differs"
     return ""
 
