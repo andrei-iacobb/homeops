@@ -56,10 +56,13 @@ spec:
         global:
           resolve_timeout: 5m
         route:
-          # Default: everything goes to Hermes for triage. Hermes classifies the
+          # With Hermes on, everything goes to it for triage: it classifies the
           # alert light vs heavy, auto-fixes the light ones, and only pings
           # Discord for the ones that actually need Andrei.
-          receiver: "hermes-triage"
+          # The hermes-agent VM is off since 31 Dec 2026, so nothing is sent there.
+          # Phone pushes come from the homeassistant metrics bridge. To bring
+          # Hermes back, set the two "null" receivers here to "hermes-triage".
+          receiver: "null"
           group_by: ["alertname", "namespace"]
           group_wait: 30s
           group_interval: 5m
@@ -76,7 +79,7 @@ spec:
               receiver: "null"
             - matchers:
                 - severity="critical"
-              receiver: "hermes-triage"
+              receiver: "null"
               repeat_interval: 1h
         receivers:
           - name: "null"

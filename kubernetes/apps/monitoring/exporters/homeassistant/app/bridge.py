@@ -454,6 +454,10 @@ MAX_ALERTS = 2000
 MAX_ALERT_HISTORY = 50
 MAX_PENDING_ALERTS = 4000
 MAX_ALERT_STATE_BYTES = 8 * 1024 * 1024
+# Pods restart and jobs retry by design, so only a problem that lasts is worth a
+# push. Everything still shows on the Server alerts page straight away.
+NOTIFY_AFTER = {"critical": 30 * 60, "warning": 24 * 3600}
+RENOTIFY_AFTER = 24 * 3600  # same alert name on the same host
 
 
 def parse_alerts(body):
@@ -554,6 +558,7 @@ class AlertBridge:
         self.observed = {}
         self.pending = []
         self.history = []
+        self.recent = {}
         self.last_discovery = 0
         self.source_up = 0
         self.last_success = 0
@@ -581,11 +586,17 @@ class AlertBridge:
             for event in data["history"] + data["pending"]:
                 if not isinstance(event, dict) or event.get("status") not in ("firing", "resolved") or not all(isinstance(event.get(f), str) for f in ("id", "title", "message", "severity", "host", "time")):
                     raise ValueError("bad saved event")
-            self.observed, self.pending, self.history = data["observed"], data["pending"], data["history"]
+            recent = data.get("recent", {})
+            if not isinstance(recent, dict) or not all(isinstance(t, (int, float)) for t in recent.values()):
+                raise ValueError("bad alert state")
+            # State from before NOTIFY_AFTER has no "recent"; its queue was built
+            # without any delay, so sending it now would be a burst of noise.
+            pending = data["pending"] if "recent" in data else []
+            self.observed, self.pending, self.history, self.recent = data["observed"], pending, data["history"], recent
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        body = json.dumps({"version": 2, "observed": self.observed, "pending": self.pending, "history": self.history}, ensure_ascii=False)
+        body = json.dumps({"version": 2, "observed": self.observed, "pending": self.pending, "history": self.history, "recent": self.recent}, ensure_ascii=False)
         if len(body.encode()) > MAX_ALERT_STATE_BYTES:
             raise ValueError("oversized alert state")
         fd, name = tempfile.mkstemp(prefix=".alerts-", dir=self.path.parent)
@@ -608,8 +619,6 @@ class AlertBridge:
         changes = [(a, "firing") for k, a in alerts.items() if k not in self.observed and not a["suppressed"]]
         changes += [(a, "resolved") for k, a in self.observed.items() if k not in alerts]
         changes.sort(key=lambda item: (item[0]["severity"] != "critical", item[1] == "resolved", item[0]["id"]))
-        if len(self.pending) + len(changes) > MAX_PENDING_ALERTS:
-            raise AlertQueueFull("alert delivery queue full")
         events = []
         next_observed = dict(self.observed)
         stamp = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat()
@@ -620,32 +629,56 @@ class AlertBridge:
             if status == "resolved":
                 next_observed.pop(alert["id"], None)
             else:
-                next_observed[alert["id"]] = alert
+                next_observed[alert["id"]] = dict(alert, first_seen=self.clock())
         if changes:
-            next_pending = self.pending + events
             next_history = (events + self.history)[:MAX_ALERT_HISTORY]
-            candidate = {"version": 2, "observed": next_observed, "pending": next_pending, "history": next_history}
+            candidate = {"version": 2, "observed": next_observed, "pending": self.pending, "history": next_history, "recent": self.recent}
             if len(json.dumps(candidate, ensure_ascii=False).encode()) > MAX_ALERT_STATE_BYTES:
                 raise AlertQueueFull("alert state byte limit reached")
-            self.observed, self.pending, self.history = next_observed, next_pending, next_history
-        # Persist observation before delivery. A short-lived incident must remain
-        # queued and visible even if HA is down for its entire firing lifetime.
+            self.observed, self.history = next_observed, next_history
+        # Persist observation first. A short-lived incident is never pushed, but it
+        # must stay visible in the history even if HA is down for its lifetime.
         if changes or self.state_error or not self.path.exists():
             self.save()
         self.state_error = 0
+
+    def promote(self, alerts):
+        """Queue a push for alerts that have lasted, once per name and host a day."""
+        now = self.clock()
+        recent = {k: t for k, t in self.recent.items() if now - t < RENOTIFY_AFTER}
+        # An alert that cleared before it could be delivered is no longer news.
+        pending = [e for e in self.pending if e["status"] == "firing" and e["id"] in alerts]
+        observed = dict(self.observed)
+        for key, alert in self.observed.items():
+            # State written before NOTIFY_AFTER existed has no first_seen; those
+            # alerts were already pushed.
+            if alert.get("announced") or "first_seen" not in alert or key not in alerts or alerts[key]["suppressed"]:
+                continue
+            if now - alert["first_seen"] < NOTIFY_AFTER[alert["severity"]]:
+                continue
+            observed[key] = dict(alert, announced=True)
+            kind = alert["title"] + "|" + alert["host"]
+            if kind in recent:
+                continue
+            recent[kind] = now
+            event = {f: alert[f] for f in ("id", "title", "message", "severity", "host")}
+            pending.append(dict(event, status="firing", time=datetime.fromtimestamp(now, timezone.utc).isoformat()))
+        if len(pending) > MAX_PENDING_ALERTS:
+            raise AlertQueueFull("alert delivery queue full")
+        if (observed, pending, recent) != (self.observed, self.pending, self.recent):
+            self.observed, self.pending, self.recent = observed, pending, recent
+            self.save()
 
     def deliver(self, alerts):
         # Respect a silence added while delivery was unavailable. Keep its events
         # queued; suppression is neither successful delivery nor recovery.
         pending = [e for e in self.pending if e["id"] not in alerts or not alerts[e["id"]]["suppressed"]]
-        pending.sort(key=lambda e: (e["severity"] != "critical", e["time"], e["status"] == "resolved", e["id"]))
+        pending.sort(key=lambda e: (e["severity"] != "critical", e["time"], e["id"]))
         if not pending:
             return
-        firing = sum(e["status"] == "firing" for e in pending)
-        recovered = len(pending) - firing
         digest_id = hashlib.sha256(json.dumps([(e["id"], e["status"]) for e in pending]).encode()).hexdigest()[:32]
-        digest = {"id": digest_id, "title": f"Homelab: {firing} new, {recovered} resolved",
-                  "message": "\n".join(("Resolved: " if e["status"] == "resolved" else "") + f'{e["host"][:64]}: {e["message"][:180]}' for e in pending[:3])}
+        digest = {"id": digest_id, "title": f"Homelab: {len(pending)} ongoing problem{'s' if len(pending) > 1 else ''}",
+                  "message": "\n".join(f'{e["host"][:64]}: {e["message"][:180]}' for e in pending[:3])}
         if len(pending) > 3:
             digest["message"] += f"\n+{len(pending) - 3} more. Open Server alerts for the list."
         if self.ha.notify_alert(digest):
@@ -663,6 +696,7 @@ class AlertBridge:
             return
         try:
             self.observe(alerts)
+            self.promote(alerts)
             self.deliver(alerts)
         except AlertQueueFull:
             # The refused observation has not mutated state. Prove all existing
