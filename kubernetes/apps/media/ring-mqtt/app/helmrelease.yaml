@@ -11,6 +11,10 @@ spec:
   values:
     controllers:
       ring-mqtt:
+        # Off since 2026-12-31: it has no valid Ring login and retried every minute, which kept
+        # the house over Ring's sign-in limit. 5.9.3 cannot use Ring's current sign-in either.
+        # ring-recorder does the doorbell alerts without it.
+        replicas: 0
         annotations:
           reloader.stakater.com/auto: "true"
         initContainers:

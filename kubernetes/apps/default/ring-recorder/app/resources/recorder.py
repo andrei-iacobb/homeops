@@ -8,6 +8,7 @@ import faulthandler
 import hashlib
 import hmac
 import ipaddress
+import gzip
 import json
 import logging
 import os
@@ -65,6 +66,12 @@ MAX_ANALYZE_CLIPS = 8
 MAX_QUESTION_CHARS = 2000
 NOT_READY_GIVE_UP = timedelta(hours=24)
 AUTH_BACKOFF_SECONDS = 600
+# Ring answers 406/429 once a client has asked too often, and keeps refusing a client that
+# goes on asking. Wait longer after each refusal instead of retrying on every poll.
+RING_REFUSED_CODES = (406, 429)
+RING_REFUSED_BACKOFF_SECONDS = 600
+RING_REFUSED_BACKOFF_MAX_SECONDS = 6 * 3600
+POLL_ERROR_BACKOFF_MAX_SECONDS = 300
 FILE_ACTIVE_TIMEOUT = 300
 # The quick look runs on stills the moment a clip lands; the full pass watches the video.
 # Backlog older than this only gets the quick look, which keeps Gemini usage low.
@@ -330,6 +337,10 @@ class MQTTSubscriber:
 
 class AuthenticationError(RuntimeError):
     """Ring refresh credentials are no longer usable."""
+
+
+class RingRefusedError(AuthenticationError):
+    """Ring refuses this client for now; nothing is sent until the wait is over."""
 
 
 class RecordingNotReady(RuntimeError):
@@ -1251,14 +1262,40 @@ class RingClient:
         self.config = config
         self.metrics = metrics
         self.access_token = ""
+        self.client_id = RING_CLIENT_ID
+        self.hardware_id = config.ring_hardware_id
         self.refresh_token = self._load_refresh_token()
         self.session_created = False
+        self._refusals = 0
+        self._refused_until = 0.0
+
+    def refused_for(self) -> float:
+        """Seconds until Ring may be asked again; 0 when it may be asked now."""
+        return max(0.0, self._refused_until - time.monotonic())
+
+    def _check_refused(self) -> None:
+        wait = self.refused_for()
+        if wait:
+            raise RingRefusedError(f"Ring refused this client; next try in {wait / 60:.0f} min")
+
+    def _refused(self, code: int) -> RingRefusedError:
+        wait = min(RING_REFUSED_BACKOFF_SECONDS * 2**self._refusals, RING_REFUSED_BACKOFF_MAX_SECONDS)
+        self._refusals = min(self._refusals + 1, 10)
+        self._refused_until = time.monotonic() + wait
+        # Refresh before the next try, so the refresh token never ages out while refused.
+        self.access_token = ""
+        self.metrics.token_failed()
+        return RingRefusedError(f"Ring answered HTTP {code}; next try in {wait / 60:.0f} min")
 
     def _load_refresh_token(self) -> str:
         try:
             loaded = json.loads(self.config.token_path.read_text(encoding="utf-8"))
             token = loaded.get("refresh_token") if isinstance(loaded, dict) else None
             if isinstance(token, str) and token:
+                # ring_login.py saves the client and device the login belongs to.
+                for name in ("client_id", "hardware_id"):
+                    if isinstance(loaded.get(name), str) and loaded[name]:
+                        setattr(self, name, loaded[name])
                 return token
             LOG.error("Persisted Ring token has no refresh_token, using the environment seed")
         except FileNotFoundError:
@@ -1271,17 +1308,22 @@ class RingClient:
         if not self.refresh_token:
             self.metrics.token_failed()
             raise AuthenticationError("RING_REFRESH_TOKEN is empty")
-        data = urlencode(
-            {"grant_type": "refresh_token", "refresh_token": self.refresh_token}
-        ).encode()
-        basic = base64.b64encode(f"{RING_CLIENT_ID}:".encode()).decode()
+        self._check_refused()
+        fields = {"grant_type": "refresh_token", "refresh_token": self.refresh_token}
+        client_headers = {}
+        if self.client_id == RING_CLIENT_ID:
+            basic = base64.b64encode(f"{RING_CLIENT_ID}:".encode()).decode()
+            client_headers["Authorization"] = f"Basic {basic}"
+        else:
+            fields["client_id"] = self.client_id
+        data = urlencode(fields).encode()
         request = Request(
             RING_OAUTH_URL,
             data=data,
             headers={
                 "Accept": "application/json",
                 "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-                "Authorization": f"Basic {basic}",
+                **client_headers,
                 # Ring sits behind Cloudflare, which rejects the default
                 # Python-urllib agent with error 1010 (HTTP 403).
                 "User-Agent": RING_USER_AGENT,
@@ -1292,8 +1334,12 @@ class RingClient:
         )
         try:
             with urlopen(request, timeout=20) as response:
-                payload = json.loads(read_limited(response))
+                raw = read_limited(response)
+                # Ring gzips this answer for the web client without saying so.
+                payload = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
         except HTTPError as error:
+            if error.code in RING_REFUSED_CODES:
+                raise self._refused(error.code) from error
             body = error.read(MAX_JSON_BYTES).decode("utf-8", "replace")
             if error.code == 401 or "invalid_grant" in body:
                 self.metrics.token_failed()
@@ -1306,6 +1352,7 @@ class RingClient:
         if not isinstance(rotated, str) or not rotated:
             self.metrics.token_failed()
             raise AuthenticationError("Ring refresh response did not contain a refresh token")
+        payload.update(client_id=self.client_id, hardware_id=self.hardware_id)
         atomic_write_json(self.config.token_path, payload, secret=True)
         self.access_token = payload["access_token"]
         self.refresh_token = rotated
@@ -1319,6 +1366,7 @@ class RingClient:
         payload: dict[str, Any] | None = None,
         retry_auth: bool = True,
     ) -> Any:
+        self._check_refused()
         if not self.access_token:
             self.refresh()
         url = f"{RING_API}{path}"
@@ -1329,7 +1377,7 @@ class RingClient:
             "Accept": "application/json",
             "Authorization": f"Bearer {self.access_token}",
             "User-Agent": RING_USER_AGENT,
-            "hardware_id": self.config.ring_hardware_id,
+            "hardware_id": self.hardware_id,
         }
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -1343,15 +1391,18 @@ class RingClient:
                 return self._request(
                     path, method=method, params=params, payload=payload, retry_auth=False
                 )
+            if error.code in RING_REFUSED_CODES:
+                raise self._refused(error.code) from error
             raise
+        self._refusals = 0
         return json.loads(raw) if raw else None
 
     def create_session(self) -> None:
-        if not self.config.ring_hardware_id:
+        if not self.hardware_id:
             raise AuthenticationError("RING_HARDWARE_ID is empty")
         payload = {
             "device": {
-                "hardware_id": self.config.ring_hardware_id,
+                "hardware_id": self.hardware_id,
                 "metadata": {
                     "api_version": RING_API_VERSION,
                     "device_model": f"ring-doorbell:{RING_USER_AGENT}",
@@ -2504,10 +2555,16 @@ class Recorder:
         return failures
 
     def polling_loop(self, stop: threading.Event) -> None:
+        errors = 0
         while not stop.is_set():
             delay = min(self.config.fast_poll_seconds, self.config.poll_seconds)
             try:
                 self.poll_once()
+                errors = 0
+            except RingRefusedError as error:
+                self.metrics.set_ready(False)
+                LOG.critical("%s", error)
+                delay = max(delay, self.ring.refused_for())
             except AuthenticationError as error:
                 self.metrics.set_ready(False)
                 LOG.critical("Ring authentication failed: %s. Backing off for 10 minutes.", error)
@@ -2516,6 +2573,8 @@ class Recorder:
                 self.metrics.set_ready(False)
                 detail = f" {error.code} {urlparse(error.url or '').path}" if isinstance(error, HTTPError) else ""
                 LOG.warning("Ring poll failed: %s%s", type(error).__name__, detail)
+                errors = min(errors + 1, 10)
+                delay = min(delay * 2 ** (errors - 1), POLL_ERROR_BACKOFF_MAX_SECONDS)
             stop.wait(delay)
 
     def quick_loop(self, stop: threading.Event) -> None:

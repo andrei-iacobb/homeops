@@ -112,6 +112,78 @@ class RecorderTestCase(unittest.TestCase):
         self.assertNotIn("hardware_id", sent)
         self.assertIn("user-agent", sent)
 
+    def write_login(self, **extra):
+        self.config.token_path.parent.mkdir(parents=True, exist_ok=True)
+        self.config.token_path.write_text(json.dumps({"refresh_token": "saved", **extra}))
+
+    def http_error(self, code):
+        return recorder.HTTPError("https://api.ring.com/x", code, "no", {}, None)
+
+    def test_saved_login_keeps_its_client_and_device_across_refresh_and_restart(self):
+        self.write_login(client_id="ring_site", hardware_id="new-device")
+        client = recorder.RingClient(self.config, recorder.Metrics())
+        payload = json.dumps({"access_token": "a", "refresh_token": "rotated"}).encode()
+        with patch.object(recorder, "urlopen",
+                          return_value=FakeResponse(recorder.gzip.compress(payload))) as opened:
+            client.refresh()
+        request = opened.call_args.args[0]
+        self.assertIn(b"client_id=ring_site", request.data)
+        self.assertNotIn("Authorization", request.headers)
+        restarted = recorder.RingClient(self.config, recorder.Metrics())
+        self.assertEqual((restarted.refresh_token, restarted.client_id, restarted.hardware_id),
+                         ("rotated", "ring_site", "new-device"))
+
+    def test_refusal_stops_every_ring_request_until_the_wait_is_over(self):
+        client = recorder.RingClient(self.config, recorder.Metrics())
+        client.access_token = "a"
+        now = [1000.0]
+        with patch.object(recorder.time, "monotonic", side_effect=lambda: now[0]), patch.object(
+                recorder, "urlopen", side_effect=lambda *_a, **_k: (_ for _ in ()).throw(self.http_error(406))) as opened:
+            waits = []
+            for _ in range(8):
+                with self.assertRaises(recorder.RingRefusedError):
+                    client.devices()
+                calls = opened.call_count
+                for ask in (client.devices, client.refresh, lambda: client.recording_url("1")):
+                    with self.assertRaises(recorder.RingRefusedError):
+                        ask()
+                self.assertEqual(opened.call_count, calls)
+                waits.append(client.refused_for())
+                now[0] += client.refused_for()
+        self.assertEqual(waits[:3], [600, 1200, 2400])
+        self.assertEqual(waits[-1], recorder.RING_REFUSED_BACKOFF_MAX_SECONDS)
+        self.assertEqual(client.access_token, "")
+
+    def test_a_good_answer_resets_the_refusal_wait(self):
+        client = recorder.RingClient(self.config, recorder.Metrics())
+        client.access_token = "a"
+        client._refusals = 4
+        with patch.object(recorder, "urlopen", return_value=response_json([])):
+            client.history("1")
+        with patch.object(recorder, "urlopen", side_effect=self.http_error(429)):
+            with self.assertRaises(recorder.RingRefusedError):
+                client.history("1")
+        self.assertAlmostEqual(client.refused_for(), 600, delta=5)
+
+    def poll_delays(self, service, error, rounds):
+        delays = []
+        stop = Mock()
+        stop.is_set.side_effect = lambda: len(delays) >= rounds
+        stop.wait.side_effect = delays.append
+        with patch.object(service, "poll_once", side_effect=error), patch.object(recorder.LOG, "critical"):
+            service.polling_loop(stop)
+        return delays
+
+    def test_poll_loop_waits_out_a_refusal_and_slows_down_on_errors(self):
+        service = self.make_recorder()
+        delays = self.poll_delays(service, recorder.URLError("down"), 8)
+        self.assertEqual(delays[0], min(self.config.fast_poll_seconds, self.config.poll_seconds))
+        self.assertEqual(delays[1], delays[0] * 2)
+        self.assertEqual(delays[-1], recorder.POLL_ERROR_BACKOFF_MAX_SECONDS)
+        service.ring._refused(406)
+        delays = self.poll_delays(service, recorder.RingRefusedError("no"), 1)
+        self.assertAlmostEqual(delays[0], 600, delta=5)
+
     def test_history_backfills_until_empty_and_stops_at_known_id(self):
         service = self.make_recorder()
         device = {
