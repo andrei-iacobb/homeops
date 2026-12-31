@@ -399,5 +399,107 @@ class ChargeSafetyTests(unittest.TestCase):
         clear.assert_not_called()
 
 
+
+class HoldTests(unittest.TestCase):
+    """Flux: 16p 02:00-05:00, 27p by day, 37p 16:00-19:00."""
+
+    def setUp(self):
+        self.day = solis.datetime(2027, 1, 1, tzinfo=solis.timezone.utc)
+        self.rates = self.flux()
+        self.tariff = "E-1R-FLUX-IMPORT-23-02-14-A"
+        self.inverter = Inverter()
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        for name, value in (("HOLD_TARIFF", "FLUX"), ("MAX_RATE", 0.20),
+                            ("INVERTER_UTC_OFFSET", solis.timedelta(0))):
+            self.enterContext(patch.object(solis, name, value))
+        self.enterContext(patch.object(solis, "get_rates", side_effect=lambda: self.rates))
+        self.enterContext(patch.object(
+            solis, "hass_get_optional",
+            side_effect=lambda _: {"attributes": {"tariff_code": self.tariff}}))
+        self.enterContext(patch.object(solis, "SolisCloud", return_value=self.inverter))
+
+    def flux(self, offset="+00:00", peak=0.374):
+        rates = []
+        for i in range(48):
+            start = self.day + solis.timedelta(minutes=30 * i)
+            end = start + solis.timedelta(minutes=30)
+            rate = 0.162 if 4 <= i < 10 else peak if 32 <= i < 38 else 0.268
+            rates.append(slot(start.isoformat().replace("+00:00", offset),
+                              end.isoformat().replace("+00:00", offset), rate))
+        return rates
+
+    def window(self, start, end, days=0):
+        at = lambda t: (self.day + solis.timedelta(
+            days=days, minutes=solis._hhmm_to_min(t))).isoformat()
+        return {"start": at(start), "end": at(end), "tag": ""}
+
+    def hold(self, *charge, discharge=()):
+        return [w["window"] for w in solis.plan_hold(list(charge), list(discharge))]
+
+    def test_holds_from_cheap_end_to_peak_start(self):
+        self.assertEqual(self.hold(self.window("02:00", "05:00", days=1)), ["05:00-16:00"])
+
+    def test_written_as_zero_amps_in_the_last_slot_next_to_the_charge(self):
+        charge = [self.window("02:00", "05:00")]
+        solis.apply_schedule(charge + solis.plan_hold(charge, []), [])
+        first, second, third = solis.SLOT_CIDS["charge"]
+        value = self.inverter.values
+        self.assertEqual((value[first["switch"]], value[first["time"]], value[first["current"]]),
+                         ("1", "02:00-05:00", "80"))
+        self.assertEqual(value[second["switch"]], "0")
+        self.assertEqual((value[third["switch"]], value[third["time"]], value[third["current"]]),
+                         ("1", "05:00-16:00", "0"))
+        for cids in solis.SLOT_CIDS["discharge"]:
+            self.assertEqual(value[cids["switch"]], "0")
+        self.inverter.writes.clear()  # mid-charge: part of tonight, part of tomorrow
+        charge = [self.window("03:00", "05:00"), self.window("02:00", "02:30", days=1)]
+        solis.apply_schedule(charge + solis.plan_hold(charge, []), [])
+        self.assertFalse({cid for cid, _ in self.inverter.writes} & set(third.values()))
+
+    def test_makes_way_for_free_electricity_and_saving_sessions(self):
+        self.assertEqual(self.hold(self.window("02:00", "05:00", days=1), self.window("13:00", "14:00")),
+                         ["14:00-16:00"])
+        self.assertEqual(self.hold(self.window("13:00", "14:00", days=1)), ["05:00-13:00", "14:00-16:00"])
+        self.assertEqual(self.hold(discharge=[self.window("15:00", "17:00")]), ["05:00-15:00"])
+        self.assertEqual(self.hold(self.window("23:00", "05:30")), ["05:30-16:00"])
+
+    def test_charging_keeps_all_three_slots(self):
+        self.assertEqual(self.hold(self.window("00:00", "01:00"), self.window("02:00", "03:00"),
+                                   self.window("04:00", "05:00")), [])
+
+    def test_off_on_other_tariffs_and_when_not_worth_it(self):
+        for tariff in ("E-1R-AGILE-24-10-01-A", "", None):
+            self.tariff = tariff
+            self.assertEqual(self.hold(), [])
+        self.tariff = "E-1R-FLUX-IMPORT-23-02-14-A"
+        self.rates = self.flux(peak=0.30)
+        self.assertEqual(self.hold(), [])
+        self.rates = []
+        self.assertEqual(self.hold(), [])
+        with patch.object(solis, "HOLD_TARIFF", ""):
+            self.assertEqual(self.hold(), [])
+
+    def test_follows_the_inverter_clock_in_summer(self):
+        self.rates = self.flux(offset="+01:00")
+        with patch.object(solis, "INVERTER_UTC_OFFSET", solis.timedelta(hours=1)):
+            self.assertEqual(self.hold(), ["05:00-16:00"])
+
+    def check(self, hhmm, watts):
+        now = self.day + solis.timedelta(minutes=solis._hhmm_to_min(hhmm))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch.object(
+                solis, "_float_state", side_effect=lambda e: (watts if "power" in e else 90.0, now)), \
+                patch.object(solis, "apply_schedule") as apply:
+            self.assertTrue(solis.verify_charging(solis.plan_hold([], []), [], now))
+        apply.assert_not_called()
+        return out.getvalue()
+
+    def test_reports_whether_the_battery_really_holds(self):
+        self.assertIn("holding, OK", self.check("09:00", 0.0))
+        self.assertIn("WARNING: hold 05:00-16:00", self.check("09:00", -1500.0))
+        self.assertNotIn("WARNING", self.check("05:05", -1500.0))
+        self.assertNotIn("WARNING", self.check("16:30", -1500.0))
+
+
 if __name__ == "__main__":
     unittest.main()

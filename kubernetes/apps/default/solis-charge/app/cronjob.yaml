@@ -6,6 +6,7 @@
 #     every night without needing the approval flow.
 #   - Octoplus Free Electricity / Power-ups (force-charge during)
 #   - Octoplus Saving Sessions (discharge during)
+#   - Octopus Flux (hold the battery from the cheap window to the peak)
 #
 # Every 15 minutes: Power-up / Saving Session announcements made during the
 # day are picked up quickly, and a slot the inverter is not actually running
@@ -56,6 +57,10 @@ spec:
                 # change while staying well under the 26.8p day rate.
                 - name: MAX_RATE
                   value: "0.20"
+                # Winter: keep the overnight charge for the 16:00-19:00 peak.
+                # Only acts while the import tariff code contains this text.
+                - name: HOLD_TARIFF
+                  value: "FLUX"
                 - name: BATTERY_CAPACITY_KWH
                   value: "10.5" # Felicity FLA48200-P
                 - name: CHARGE_KW

@@ -22,6 +22,10 @@ Saving Sessions from Home Assistant and programs the Solis inverter:
     an hour early through summer 2026 (2026-09-17: charged 08:30-09:30 BST at
     27p/21p and skipped the 4.9p/6.7p hour at 15:00).
 
+  - Hold the battery full between the cheap window and the evening peak on a
+    three-rate tariff (HOLD_TARIFF, see plan_hold), so it covers the peak
+    instead of running flat before it.
+
 Up to 3 charge slots and 3 discharge slots, written straight to the\nSolisCloud open API (window, current and the per-slot on/off switch).\nUnused slots are cleared and switched off.
 """
 
@@ -75,6 +79,16 @@ APPROVED_MAX_RATE = _optional_env_float("APPROVED_MAX_RATE", "0.40")
 # battery for free. Window may wrap past midnight (start > end => overnight).
 CHARGE_WINDOW_START = os.environ.get("CHARGE_WINDOW_START", "00:00")
 CHARGE_WINDOW_END = os.environ.get("CHARGE_WINDOW_END", "00:00")
+
+# Hold the battery for the evening peak while the import tariff code contains
+# this text (empty = never). A timed charge slot at 0 A neither charges nor
+# discharges, so the house runs on the grid at the day rate and the battery is
+# still full when the peak starts. Tied to the tariff so it stops by itself on
+# a move back to Agile. 0 A also blocks solar charging: a winter setting.
+HOLD_TARIFF = os.environ.get("HOLD_TARIFF", "")
+# Not worth holding for less than this between the day rate and the peak, £/kWh.
+HOLD_MIN_GAIN = 0.05
+HOLD_VERIFY_MAX_WATTS = 300
 
 # The inverter's own clock, read live from SolisCloud every run (cid 56 =
 # Modbus system time, "YYYY-MM-DD HH:MM:SS" in whatever zone the inverter is
@@ -645,6 +659,64 @@ def merge_windows(windows):
         else:
             merged.append((s, e, w))
     return [m[2] for m in merged]
+
+
+# ---------- Hold for the peak ----------
+
+def _inverter_minutes(window):
+    """Window -> (start, end) minutes on the inverter clock, end > start."""
+    start = _hhmm_to_min(_inverter_hhmm(window["start"]))
+    end = _hhmm_to_min(_inverter_hhmm(window["end"]))
+    return start, end if end > start else end + 24 * 60
+
+
+def plan_hold(charge_windows, discharge_windows):
+    """Windows in which the battery must sit idle: from the end of the cheap
+    block to the start of the day's dearest block.
+
+    Slots repeat daily as bare HH:MM, so this works in minutes on the inverter
+    clock and cuts out every other slot being written, whatever its date.
+    Charging has first call on the inverter's slots; the hold only takes
+    what is left, so losing it falls back to plain self-use.
+    """
+    if not HOLD_TARIFF:
+        return []
+    state = hass_get_optional(CURRENT_DAY_RATES)
+    tariff = (state or {}).get("attributes", {}).get("tariff_code") or ""
+    if HOLD_TARIFF.upper() not in tariff.upper():
+        print(f"Hold for peak: off - tariff is {tariff or 'unknown'}, "
+              f"not {HOLD_TARIFF}.")
+        return []
+
+    rates = sorted(get_rates(), key=lambda r: datetime.fromisoformat(r["start"]))
+    if not rates:
+        return []
+    peak = max(r["value_inc_vat"] for r in rates)
+    peak_at = next(i for i, r in enumerate(rates) if r["value_inc_vat"] == peak)
+    cheap = [i for i in range(peak_at) if rates[i]["value_inc_vat"] <= MAX_RATE]
+    if not cheap or cheap[-1] + 1 == peak_at:
+        print("Hold for peak: off - no cheap block with a gap before the peak.")
+        return []
+    between = rates[cheap[-1] + 1:peak_at]
+    if peak - max(r["value_inc_vat"] for r in between) < HOLD_MIN_GAIN:
+        print("Hold for peak: off - the peak is not dear enough.")
+        return []
+
+    pieces = [_inverter_minutes({"start": between[0]["start"],
+                                 "end": between[-1]["end"]})]
+    for w in charge_windows + discharge_windows:
+        start, end = _inverter_minutes(w)
+        for s, e in ((start, end), (start - 24 * 60, end - 24 * 60)):
+            pieces = [p for a, b in pieces
+                      for p in ((a, min(b, s)), (max(a, e), b)) if p[0] < p[1]]
+    free = MAX_SLOTS - min(len(charge_windows), MAX_SLOTS)
+    if len(pieces) > free:
+        print(f"Hold for peak: {len(pieces)} piece(s) but {free} free slot(s) - "
+              f"keeping the last {free}.")
+        pieces = pieces[-free:] if free else []
+    return [{"hold": True, "tag": "hold for peak",
+             "window": f"{a // 60:02d}:{a % 60:02d}-{b // 60:02d}:{b % 60:02d}"}
+            for a, b in pieces]
 
 
 # ---------- Charge proposal ----------
@@ -1449,6 +1521,10 @@ DISABLED_WINDOW = "00:00-00:00"
 
 
 def _desired_slots(charge_windows, discharge_windows):
+    # Holds fill the charge slots from the last one down, so a charge window
+    # coming or going overnight never moves a hold that is running.
+    holds = [w for w in charge_windows if w.get("hold")]
+    charge_windows = [w for w in charge_windows if not w.get("hold")]
     out = {}
     for kind, windows, amps in (("charge", charge_windows, CHARGE_CURRENT),
                                 ("discharge", discharge_windows, DISCHARGE_CURRENT)):
@@ -1465,6 +1541,9 @@ def _desired_slots(charge_windows, discharge_windows):
             else:
                 out[(kind, slot)] = {"enabled": False, "window": DISABLED_WINDOW,
                                      "current": 0, "tag": ""}
+    for i, w in enumerate(reversed(holds)):
+        out[("charge", MAX_SLOTS - i)] = {"enabled": True, "window": w["window"],
+                                          "current": 0, "tag": w["tag"]}
     return out
 
 
@@ -1638,6 +1717,29 @@ def _mark_recommit(now):
     })
 
 
+def verify_hold(holds, now):
+    """Say so when the battery runs the house inside a hold. Report only: a
+    rewrite would not teach a firmware that ignores 0 A slots to obey them."""
+    clock = now.astimezone(timezone.utc) + INVERTER_UTC_OFFSET
+    minute = clock.hour * 60 + clock.minute
+    settle = CHARGE_VERIFY_SETTLE_SECONDS // 60
+    for w in holds:
+        start, end = (_hhmm_to_min(t) for t in w["window"].split("-"))
+        if not start + settle <= minute < end:
+            continue
+        watts, at = _float_state(BATTERY_POWER_ENTITY)
+        soc, _ = _float_state(BATTERY_SOC_ENTITY)
+        if (watts is None or soc is None
+                or (now - at).total_seconds() > settle * 60):
+            print(f"Hold check: {w['window']}, no fresh battery reading.")
+        elif watts < -HOLD_VERIFY_MAX_WATTS:
+            print(f"WARNING: hold {w['window']} is active but the battery is "
+                  f"giving {-watts:.0f} W at {soc:.0f}%.")
+        else:
+            print(f"Hold check: {w['window']}, battery {watts:+.0f} W at "
+                  f"{soc:.0f}% - holding, OK.")
+
+
 def verify_charging(charge_windows, discharge_windows, now, pushed_this_run=False):
     """Inside a programmed charge window, prove the inverter is actually
     grid-charging; rewrite every slot if it is not.
@@ -1657,8 +1759,12 @@ def verify_charging(charge_windows, discharge_windows, now, pushed_this_run=Fals
         # while already open. The next run (15 min) verifies.
         print("Charge check: slots were written this run - verifying next run.")
         return True
+    if any(w.get("hold") for w in charge_windows):
+        verify_hold([w for w in charge_windows if w.get("hold")], now)
     active = None
     for w in charge_windows:
+        if w.get("hold"):
+            continue
         start = datetime.fromisoformat(w["start"]).astimezone(timezone.utc)
         end = datetime.fromisoformat(w["end"]).astimezone(timezone.utc)
         if start + timedelta(seconds=CHARGE_VERIFY_SETTLE_SECONDS) <= now < end:
@@ -1848,6 +1954,13 @@ def run_optimizer():
         else:
             print("  PASSED")
         print()
+
+    # 5.8. Whatever charge slots are left over keep the battery for the peak.
+    try:
+        all_charge = all_charge + plan_hold(all_charge, discharge_windows)
+    except Exception as error:
+        # Never let the hold cost us the charge.
+        print(f"Hold for peak failed ({type(error).__name__}): {error}")
 
     # 6. Apply. Re-write everything once a day as insurance, gated on the
     # first run of the hour since the job runs every 15 min.
