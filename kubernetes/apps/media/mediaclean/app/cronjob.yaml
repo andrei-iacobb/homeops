@@ -28,7 +28,7 @@ spec:
             seccompProfile: { type: RuntimeDefault }
           containers:
             - name: mediaclean
-              image: 
+              image: ghcr.io/andrei-iacobb/patched/bazarr:1.6.2-p20261128@sha256:1a3c53ec856d8f41aba2588cdd542d55bcf838547cf33fc9146f74be33b4aff0
               command: ["python3", "-u", "/app-mediaclean/mediaclean.py"]
               args: ["--apply", "--since", "72", "/tv", "/movies"]
               securityContext:
