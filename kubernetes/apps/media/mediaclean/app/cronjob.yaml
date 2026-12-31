@@ -1,0 +1,65 @@
+---
+# Hourly: strip new TV/movie files down to English 5.1 + stereo audio and one English
+# subtitle. The rules are documented at the top of mediaclean.py. Files are only replaced
+# after the new copy is checked; clean files are skipped. Uses Bazarr's image (python +
+# ffmpeg) and its media volumes.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mediaclean
+spec:
+  schedule: "20 * * * *"
+  timeZone: Europe/London
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 568
+            runAsGroup: 568
+            supplementalGroups: [1000, 10000]
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: mediaclean
+              image: 
+              command: ["python3", "-u", "/app-mediaclean/mediaclean.py"]
+              args: ["--apply", "--since", "72", "/tv", "/movies"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 1Gi
+              volumeMounts:
+                - name: script
+                  mountPath: /app-mediaclean
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+                - name: tv
+                  mountPath: /tv
+                - name: movies
+                  mountPath: /movies
+          volumes:
+            - name: script
+              configMap:
+                name: mediaclean
+            - name: tmp
+              emptyDir: {}
+            - name: tv
+              persistentVolumeClaim:
+                claimName: bazarr-tv
+            - name: movies
+              persistentVolumeClaim:
+                claimName: bazarr-movies
