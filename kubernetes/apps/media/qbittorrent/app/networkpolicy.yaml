@@ -1,0 +1,21 @@
+---
+# Kill switch: the only thing this pod may reach is the NordVPN WireGuard servers in
+# vpn-secret.sops.yaml. If the tunnel is down, torrents stop instead of using the home IP.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: qbittorrent-vpn-only
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: qbittorrent
+  egress:
+    - toCIDR:
+        - 194.35.235.110/32 # uk2608.nordvpn.com
+        - 186.247.160.3/32 # nl1318.nordvpn.com
+        - 186.247.163.24/32 # nl1261.nordvpn.com
+        - 186.247.75.88/32 # nl1302.nordvpn.com
+      toPorts:
+        - ports:
+            - port: "51820"
+              protocol: UDP

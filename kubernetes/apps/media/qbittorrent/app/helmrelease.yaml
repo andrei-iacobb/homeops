@@ -54,6 +54,23 @@ spec:
                 memory: 256Mi
               limits:
                 memory: 4Gi
+          # NordVPN over userspace WireGuard, so no NET_ADMIN/tun is needed. qBittorrent
+          # uses it as a SOCKS5 proxy on 127.0.0.1:1080; networkpolicy.yaml is the kill switch.
+          vpn:
+            image:
+              repository: ghcr.io/sagernet/sing-box
+              tag: v1.14.8@sha256:7dc4b49550831228d5160ead9acdff7833e5bc3c5ed843723b2adfa6147f765c
+            args: ["run", "-c", "/etc/sing-box/config.json"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+            resources:
+              requests:
+                cpu: 50m
+                memory: 64Mi
+              limits:
+                memory: 512Mi
     defaultPodOptions:
       securityContext:
         runAsNonRoot: true
@@ -89,6 +106,14 @@ spec:
         existingClaim: qbittorrent-downloads
         globalMounts:
           - path: /share
+      vpn-config:
+        type: secret
+        name: qbittorrent-vpn
+        advancedMounts:
+          qbittorrent:
+            vpn:
+              - path: /etc/sing-box
+                readOnly: true
     route:
       app:
         hostnames: ["qbittorrent.iacob.uk"]

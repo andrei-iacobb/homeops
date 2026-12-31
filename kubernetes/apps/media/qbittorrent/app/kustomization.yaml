@@ -8,4 +8,6 @@ resources:
   - ./ocirepository.yaml
   - ./httproute.yaml
   - ./secret.sops.yaml
+  - ./vpn-secret.sops.yaml
+  - ./networkpolicy.yaml
   - ./pvc-media.yaml
