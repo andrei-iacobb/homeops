@@ -215,10 +215,12 @@ def length(info, tracks, subs):
 
 def verify(old, new, tracks, subs):
     def shape(found):
-        return [("subrip" if s["codec_type"] == "subtitle" and unreadable(s) else s.get("codec_name"), s.get("width"), s.get("height"), lang(s),
+        # A subtitle's size is only reported when one appears early in the file, so it can't be compared.
+        size = [(None, None) if s["codec_type"] == "subtitle" else (s.get("width"), s.get("height")) for s in found]
+        return [("subrip" if s["codec_type"] == "subtitle" and unreadable(s) else s.get("codec_name"), wh, lang(s),
                  {k for k, v in s.get("disposition", {}).items() if v},
                  {d.get("side_data_type") for d in s.get("side_data_list", [])
-                  if "DOVI" in d.get("side_data_type", "")}) for s in found]
+                  if "DOVI" in d.get("side_data_type", "")}) for s, wh in zip(found, size)]
     for kind, want in (("video", streams(old, "video")), ("subtitle", subs),
                        ("attachment", streams(old, "attachment"))):
         if shape(want) != shape(streams(new, kind)):
