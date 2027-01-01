@@ -59,7 +59,7 @@ spec:
           vpn:
             image:
               repository: ghcr.io/sagernet/sing-box
-              tag: v1.14.8@sha256:7dc4b49550831228d5160ead9acdff7833e5bc3c5ed843723b2adfa6147f765c
+              tag: v1.14.13@sha256:1a70a8100855b246cbb83194608c3f00053a534b22e0de1e0447a9e7422dc2c6
             args: ["run", "-c", "/etc/sing-box/config.json"]
             securityContext:
               allowPrivilegeEscalation: false
