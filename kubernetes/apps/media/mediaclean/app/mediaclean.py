@@ -274,6 +274,18 @@ def recent(f, hours):
     return 300 <= age <= hours * 3600
 
 
+def drop_leftovers(paths):
+    """Remove our own temporary files that nothing has written to for 6 hours (a killed run can't tidy up)."""
+    for p in map(Path, paths):
+        for f in p.rglob(".mediaclean-*") if p.is_dir() else []:
+            try:
+                if f.is_file() and time.time() - f.stat().st_mtime > 6 * 3600:
+                    f.unlink()
+                    print(f"TIDY  {f}")
+            except OSError as e:
+                print(f"      could not remove {f}: {e}")
+
+
 def find(paths):
     for p in map(Path, paths):
         if not p.exists():
@@ -292,6 +304,8 @@ def main():
     ap.add_argument("--dolby-only", action="store_true", help="also remove/convert DTS and other non-Dolby 5.1")
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # so temporary files get removed
+    if a.apply:
+        drop_leftovers(a.paths)
     n = dict(changed=0, clean=0, skipped=0, failed=0)
     saved = 0
     for f in find(a.paths):
