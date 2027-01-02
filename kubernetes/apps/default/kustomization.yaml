@@ -41,3 +41,4 @@ resources:
   - ./lastorders/ks.yaml
   - ./k4tech/ks.yaml
   - ./vehicle-check/ks.yaml
+  - ./lockin/ks.yaml

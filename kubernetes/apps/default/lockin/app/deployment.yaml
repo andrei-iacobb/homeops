@@ -1,0 +1,95 @@
+---
+# lockin: backup, device sync, plan editor and chat for the Lock in iPhone and
+# watch app. Source: git.iacob.co.uk/andrei/lockin. Everything under /v1 needs
+# the app token. Chat models go through cliproxy with this app's own key.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lockin
+  labels:
+    app: lockin
+    app.kubernetes.io/name: lockin
+  annotations:
+    reloader.stakater.com/auto: "true"
+spec:
+  # One writer: the server keeps its sync cursor in memory.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: lockin
+  template:
+    metadata:
+      labels:
+        app: lockin
+        app.kubernetes.io/name: lockin
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets:
+        - name: git-iacob-pull-secret
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: git.iacob.co.uk/andrei/lockin:fba9fc1533a8@sha256:eb8b62e70a542136b8e1f2bc98d7cad901cebf194416059b60becb5edf771fd4
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: TZ
+              value: Europe/London
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "8080"
+            - name: LOCKIN_DB
+              value: /data/lockin.db
+            - name: LOCKIN_AI_URL
+              value: http://cliproxy.code.svc.cluster.local:8317
+            - name: LOCKIN_AI_MODEL
+              value: claude-opus-5-6
+          envFrom:
+            - secretRef:
+                name: lockin-secret
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              # yt-dlp and ffmpeg run while a video is being looked at.
+              memory: 768Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: lockin-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi

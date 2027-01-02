@@ -1,0 +1,12 @@
+---
+# SQLite: food, water and gym events, plan edits and the chat.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: lockin-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: openebs-hostpath
+  resources:
+    requests:
+      storage: 1Gi
