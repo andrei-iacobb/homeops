@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: git.iacob.co.uk/andrei/lockin:b6caf600bbaa@sha256:6a83d492a1229901b0caac9c7bb7bebb8e1dd8f364228bb054a33f58e677b9a4
+          image: git.iacob.co.uk/andrei/lockin:ae4c5b1d2da2@sha256:f2ea152891ecf45542f974bbbea995b738c150b4128329f6f09f1f794a4048cc
           securityContext:
             runAsUser: 1000
             runAsGroup: 1000
