@@ -23,3 +23,29 @@ spec:
       # Chat polls are held open for up to 25 seconds.
       timeouts:
         request: 60s
+---
+# The phone away from home, through the Cloudflare tunnel. Only the API, which
+# needs each person's own token. The plan editor page stays on the home network.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: lockin-external
+  labels:
+    app: lockin
+spec:
+  parentRefs:
+    - name: envoy-external
+      namespace: network
+      sectionName: https
+  hostnames:
+    - lockin.iacob.co.uk
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1
+      backendRefs:
+        - name: lockin
+          port: 80
+      timeouts:
+        request: 60s
