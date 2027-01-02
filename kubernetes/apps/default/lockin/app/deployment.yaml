@@ -36,7 +36,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: app
-          image: git.iacob.co.uk/andrei/lockin:11d690dfa845@sha256:6fbb6a1f2dd543c4bcb46ffab971f95ba0a17e848d1bfe023c7f3b8ce3fba8d8
+          image: git.iacob.co.uk/andrei/lockin:f1d181b28c4b@sha256:252006a2e37d7b44a6f355cbdc43b81251698a7412de3685910b09ce49bb7013
           securityContext:
             runAsUser: 1000
             runAsGroup: 1000
@@ -57,6 +57,8 @@ spec:
               value: "8080"
             - name: LOCKIN_DB
               value: /data/lockin.db
+            - name: LOCKIN_PUBLIC_URL
+              value: https://lockin.iacob.co.uk
             - name: LOCKIN_AI_URL
               value: http://cliproxy.code.svc.cluster.local:8317
             - name: LOCKIN_AI_MODEL
